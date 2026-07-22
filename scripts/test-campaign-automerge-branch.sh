@@ -78,7 +78,7 @@ assert_issue_num "claude/campaign/217-foo" ""
 
 # --- (c) drift guard ---
 # .github/workflows/campaign-automerge.yml はワークフローに checkout ステップが
-# 無い（ADR 0008）ため、このファイルを実行時に source できない。インライン YAML の
+# 無いため、このファイルを実行時に source できない。インライン YAML の
 # ロジックがこのファイルの正典の正規表現から乖離していないかを、リテラル文字列の
 # 存在で最低限保証する。
 

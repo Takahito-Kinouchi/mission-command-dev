@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # プレースホルダ残留検査ゲートの唯一の入口。
-# /mission-command:init が置換するはずの {{OWNER}} / {{REPO}} / {{DEFAULT_BRANCH}}
-# が導入先リポジトリに残っていないかを機械的に検査する。
+# /mission-command:init が置換するはずの {{OWNER}} / {{REPO}} / {{DEFAULT_BRANCH}} /
+# {{PROJECT_NAME}} が導入先リポジトリに残っていないかを機械的に検査する。
 #
 # grace no-op 条件: .mc/stack.conf が存在しない（= フレームワーク本体そのもの、
 # または /mission-command:init 未実行のアダプタ先リポジトリ）場合は検査せず
@@ -15,7 +15,6 @@ set -euo pipefail
 # トークン残留を fail として強制する。
 #
 # 常に除外する対象:
-#   - docs/decisions/ … 過去の意思決定記録（歴史的事実として残すため対象外）
 #   - examples/       … サンプル・テンプレ集（意図的にプレースホルダを含みうる）
 #   - このゲート自身とその受け入れテスト（本コメントや説明文に token 名を書くため）
 #
@@ -34,9 +33,8 @@ if [ ! -f "$STACK_CONF" ]; then
   exit 0
 fi
 
-tokens=("{{OWNER}}" "{{REPO}}" "{{DEFAULT_BRANCH}}")
+tokens=("{{OWNER}}" "{{REPO}}" "{{DEFAULT_BRANCH}}" "{{PROJECT_NAME}}")
 excludes=(
-  ':(exclude)docs/decisions'
   ':(exclude)examples'
   ':(exclude)scripts/gate-placeholder.sh'
   ':(exclude)scripts/test-gate-placeholder.sh'

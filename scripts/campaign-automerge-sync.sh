@@ -1,14 +1,14 @@
 #!/bin/bash
 # campaign-automerge の main 追従同期ロジックの正典（canonical, tested reference）。
-# Issue #331: issue/* -> campaign/* のマージ成功後、campaign ブランチが main から
+# issue/* -> campaign/* のマージ成功後、campaign ブランチが main から
 # 乖離し続けないよう、GitHub の "Merge a branch" API（POST /repos/{repo}/merges）で
-# main を campaign ブランチへサーバサイドでマージする（checkout なし。ADR 0008 / 0012
-# の no-checkout 安全設計を維持）。
+# main を campaign ブランチへサーバサイドでマージする（checkout なし。
+# no-checkout 安全設計を維持）。
 #
 # .github/workflows/campaign-automerge.yml の "Sync main into campaign branch"
 # ステップは、この API のレスポンス HTTP ステータスコードをアクションへマップする
 # ロジックを、意図的にこのファイルを source せずインライン YAML 内に個別実装している
-# （そのワークフローは ADR 0008 により checkout ステップを持たず、実行時にこのファイルを
+# （そのワークフローは checkout ステップを持たず、実行時にこのファイルを
 # source できないため）。したがってインライン YAML のロジックとここの関数は手作業で
 # 同期を保つ必要がある。scripts/test-campaign-automerge-sync.sh がその同期を
 # drift guard（.github/workflows/campaign-automerge.yml の中に正典のステータスコード・

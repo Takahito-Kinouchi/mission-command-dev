@@ -4,7 +4,7 @@ issue → campaign / 単独 → main の PR には既定の .github/pull_request
 
 このテンプレートは campaign-automerge.yml が「キャンペーンの最後の子 Issue がマージされたとき」に
 自動で読み込み、以下のプレースホルダを置換して campaign/<name> → main の PR 本文として使う
-（docs/decisions/0012-campaign-to-main-pr-autocreate.md）:
+（docs/SOP.md §11.8）:
   __EPIC_NUMBER__     … 親 epic（campaign 追跡 Issue）の番号
   __CHILD_ISSUES__    … 完了した子 Issue の一覧（- #NNN — <title>）
   __CAMPAIGN_BRANCH__ … 統合元の campaign ブランチ名（例: campaign/217-...）
@@ -69,7 +69,7 @@ __CHILD_ISSUES__
 
 - [ ] 子 Issue 間の相互作用・重複・打ち消しが無い
 - [ ] マイグレーション/破壊的変更の順序・整合（該当時。無ければ N/A）
-- [ ] ドキュメント（SOP / ADR / ubiquitous-language）の追随漏れが無い
+- [ ] ドキュメント（SOP / ubiquitous-language）の追随漏れが無い
 
 ## ROE 抵触の確認 (docs/ROE.md §1)
 
@@ -78,7 +78,7 @@ __CHILD_ISSUES__
 ## 承認者記録 (追認の関所 / docs/SOP.md §5) — ユーザーの追認必須
 
 <!--
-campaign → main のマージは AI 自動化の対象外。人間が明示判断でマージする（ADR 0009 不変）。
+campaign → main のマージは AI 自動化の対象外。人間が明示判断でマージする。
 この PR の自動生成はマージではない——最終の一票は人間が握る。
 -->
 

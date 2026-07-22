@@ -239,7 +239,7 @@ jobs:
       #     automerge step above skips (Condition 0: the PR is already closed). The merge
       #     step's gates were therefore not evaluated on this path, so Condition 1b is
       #     re-asserted here before post-processing.
-      # See docs/decisions/0010-campaign-automerge-cascade-ready.md and docs/SOP.md §11.6.
+      # See docs/SOP.md §11.6.
       - name: Classify merge
         id: classify
         if: steps.resolve.outputs.pr_number != ''
@@ -335,7 +335,7 @@ jobs:
           fi
 
           echo "Closing issue(s) referenced by PR #$PR_NUMBER: $CLOSING_ISSUES"
-          COMMENT_BODY="実装が完了し、PR #${PR_NUMBER} は \`${BASE_REF}\` へマージされました。\`campaign\` → \`main\` の統合は人間の追認待ちです（ADR 0009 の限定例外運用）。"
+          COMMENT_BODY="実装が完了し、PR #${PR_NUMBER} は \`${BASE_REF}\` へマージされました。\`campaign\` → \`main\` の統合は人間の追認待ちです。"
           CLOSE_FAILED=0
           while IFS= read -r ISSUE_NUMBER; do
             [ -z "$ISSUE_NUMBER" ] && continue
@@ -359,8 +359,7 @@ jobs:
       # both the automerge and the manual-merge path — gated on the shared
       # "Classify merge" eligibility (never for main/release PRs, nor for
       # campaign->campaign merges — see that step's Condition 1b re-assertion).
-      # See docs/SOP.md §11.6 and
-      # docs/decisions/0010-campaign-automerge-cascade-ready.md.
+      # See docs/SOP.md §11.6.
       # always() so a transient failure of the "Close referenced child issues" step does
       # NOT skip the cascade: promoting the next issue is independent of closing the
       # current one. The eligibility gate still fully guards this step (eligible is only
@@ -541,8 +540,8 @@ jobs:
           # child this run just merged/closed is treated as known-closed without re-fetching
           # it, to avoid a read-after-write lag falsely reading it as still open), then
           # fetches the named PR template `.github/PULL_REQUEST_TEMPLATE/campaign.md` via
-          # the contents API (ref=main — this workflow has no checkout step by design, see
-          # ADR 0008, and must not execute code from the PR branch) and creates the
+          # the contents API (ref=main — this workflow has no checkout step by design and
+          # must not execute code from the PR branch) and creates the
           # campaign/* -> main PR with its placeholders substituted.
           # Fail-open like the rest of this cascade: an incomplete campaign or an already
           # existing open PR is not an error (echo + return 0). Only a failure to fetch the
@@ -720,13 +719,13 @@ jobs:
       #
       # Mechanism: GitHub's "Merge a branch" REST API (POST /repos/{repo}/merges), which merges
       # two refs SERVER-SIDE with NO checkout and NO code execution. This deliberately preserves
-      # the no-checkout safety precedent (ADR 0008 / 0012): the workflow never fetches or runs
-      # branch content — it only asks GitHub to merge two named refs, exactly like every other
-      # `gh api` operation here. Do NOT "simplify" this into actions/checkout + git merge + git
-      # push: that would reintroduce the write-permission-plus-branch-content risk ADR 0008 exists
-      # to avoid.
+      # the no-checkout safety precedent shared by every step in this workflow: it never fetches
+      # or runs branch content — it only asks GitHub to merge two named refs, exactly like every
+      # other `gh api` operation here. Do NOT "simplify" this into actions/checkout + git merge +
+      # git push: that would reintroduce the write-permission-plus-branch-content risk this
+      # design avoids.
       #
-      # This does NOT touch the campaign/* -> main boundary (ADR 0009): `main` is only ever the
+      # This does NOT touch the campaign/* -> main boundary: `main` is only ever the
       # HEAD merged *into* campaign here; nothing is ever merged into `main`.
       #   201 -> merged: campaign branch updated on GitHub's side (no push step needed).
       #   204 -> already up to date: no-op.
@@ -796,7 +795,7 @@ jobs:
                   "この PR で \`main\` の変更を \`$BASE_REF\` に取り込み、コンフリクトを解消してください。" \
                   '' \
                   '- 自動解消はしません（コンフリクトは人間が解消する運用）。' \
-                  '- これは `campaign → main` の統合ではありません（ADR 0009 の境界には影響しません）。')
+                  '- これは `campaign → main` の統合ではありません（人間判断でのマージ境界には影響しません）。')
                 if PR_URL=$(gh pr create --repo "$REPO" --base "$BASE_REF" --head main \
                      --title "sync: main → $BASE_REF (手動コンフリクト解消が必要)" --body "$SYNC_BODY"); then
                   echo "SYNC: opened main -> $BASE_REF sync PR: $PR_URL"

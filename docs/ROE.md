@@ -20,7 +20,7 @@ ROE は **人間が握る制約**であり、AI は **起案も追認もでき�
 
 - **ROE はリポジトリ全体を対象とする一枚のレイヤー**であり、本書（`docs/ROE.md`）に集約する。**イシュー単位ではローカル ROE を切らない**（命令ごとに再掲を強制すると、ほぼ同じ内容の写しが量産され「最小限・明確」の原則に反する）。
 - 命令(Issue)固有の制約は ROE ではなく、命令様式の **受け入れ条件（検証可能）／最終状態** として表現する。これにより固有制約は検証可能な形で残しつつ、ROE レイヤーは repo 全体の標準として保つ。
-- この方針に伴い、命令テンプレ（`.github/ISSUE_TEMPLATE/mission.yml`）の ③ROE 欄は廃止し命令様式を 5 項目とした（原型: family-tasks#18 / 決定記録: [`docs/decisions/0001-no-per-issue-roe.md`](./decisions/0001-no-per-issue-roe.md)）。
+- この方針に伴い、命令テンプレ（`.github/ISSUE_TEMPLATE/mission.yml`）に ROE 専用欄は無く、命令様式は 5 項目で構成する。
 
 ---
 
@@ -28,7 +28,7 @@ ROE は **人間が握る制約**であり、AI は **起案も追認もでき�
 
 下表の操作は **可逆性が低い／結合度が高い**（= 地雷原）。AI に委譲せず、**人間が手順そのものを直接握る（統制型）**。AI がこれらに到達したら自動実行せず、[`docs/SOP.md`](./SOP.md) のエスカレーション手順（`status:awaiting-human`）で停止し人間の指示を仰ぐ。
 
-下表はこのカテゴリの**汎用形**である。具体的にどのツール・コマンド・資格情報がこれに該当するかはプロジェクトのスタックに依存するため、プロジェクト固有の当てはめは [§1.2](#12-プロジェクト固有-roeここに記入) に記入する。
+下表はこのカテゴリの**汎用形**である。具体的にどのツール・コマンド・資格情報がこれに該当するかはプロジェクトのスタックに依存するため、プロジェクト固有の当てはめは [§1.2](#12-プロジェクト固有-roe) に記入する。
 
 | # | 操作 | 可逆性 / 結合度 | リスク | 様式 |
 |---|---|---|---|---|
@@ -54,8 +54,10 @@ Claude Code の auto-mode classifier（本リポジトリの外側にあるハ�
   - (b) 代替手段が無い場合は、**その一手だけを人間に直接実行してもらうよう頼む**（同じ AI ツール呼び出しをループさせない）。
 - これは**振る舞い上の作法**であり、ROE が定める制約そのものを変更・迂回する新たな技術的権限を AI に与えるものではない。
 
-### 1.2 プロジェクト固有 ROE（ここに記入）
+### 1.2 プロジェクト固有 ROE
 
+> この節は導入プロジェクトが記入する。`/mission-command:init` が誘導する。
+>
 > §1 の表は不可逆・密結合操作の**汎用カテゴリ**にとどまる。実際にどのツール・コマンド・資格情報がこれに該当するかはプロジェクトのスタックによって異なるため、ここに具体的な行を追記する。
 >
 > `/mission-command:init`（`mc-init` skill）が、対話形式でこの節の記入をガイドする。記入時の粒度の参考として、`family-tasks`（pnpm + TypeScript + Cloudflare Workers/D1）が実際にどう埋めたかの完全な実例を [`examples/stacks/pnpm-ts-cloudflare/ROE-example.md`](../examples/stacks/pnpm-ts-cloudflare/ROE-example.md) に用意した。
@@ -126,9 +128,9 @@ ROE の各禁止を、どの機械強制手段で担保するかの対応表。�
 | テスト無効化／意図的スキップ禁止（§3。`.skip` / `xit` / CI スキップで見かけ上 green を作らない） | **テストスキップ検出**（[`scripts/gate-test-skip.sh`](../scripts/gate-test-skip.sh)。pre-commit / commit-msg / CI / Claude SessionStart の各段で実行） | pre-commit / commit-msg / CI / SessionStart | ✅ 実装済 |
 | 上表（§1）の不可逆・密結合操作への到達 | **統制型回帰 + エスカレーション**（`status:awaiting-human`。[`docs/SOP.md` §6](./SOP.md#6-起動エスカレーション)） | SOP / ラベル運用 | 運用（機械強制ではなく手順） |
 
-> **ネイティブのブランチ保護が使えない環境（例: GitHub Free + private）では**、上表の `{{DEFAULT_BRANCH}}` 保護系は native 保護ではなく**ローカルフック + deny-list + 規律**で代替する。詳細・限界（フックは手元のみ・required 化不可）は [`docs/ops/branch-protection.md`](./ops/branch-protection.md) / [ADR 0002](./decisions/0002-branch-protection-on-github-free.md) を参照。唯一ハード強制できるのは **AI 自己マージ禁止**（deny-list）。
-> CI の実行基盤（分数制限のない私設ランナー等）を独自に用意する場合の判断材料は [ADR 0006](./decisions/0006-self-hosted-runner-vs-public.md) / [`docs/ops/self-hosted-runner.md`](./ops/self-hosted-runner.md) を参照。
-> 機械強制が未実装、またはプロジェクト固有に追加が必要な行は、[§1.2 プロジェクト固有 ROE](#12-プロジェクト固有-roeここに記入) に追記するか、それまでの間 **SOP のエスカレーションと人間の追認の関所**で代替する。
+> **ネイティブのブランチ保護が使えない環境（例: GitHub Free + private）では**、上表の `{{DEFAULT_BRANCH}}` 保護系は native 保護ではなく**ローカルフック + deny-list + 規律**で代替する。詳細・限界（フックは手元のみ・required 化不可）は [`docs/ops/branch-protection.md`](./ops/branch-protection.md) を参照。唯一ハード強制できるのは **AI 自己マージ禁止**（deny-list）。
+> CI の実行基盤（分数制限のない私設ランナー等）を独自に用意する場合の判断材料は [`docs/ops/self-hosted-runner.md`](./ops/self-hosted-runner.md) を参照。
+> 機械強制が未実装、またはプロジェクト固有に追加が必要な行は、[§1.2 プロジェクト固有 ROE](#12-プロジェクト固有-roe) に追記するか、それまでの間 **SOP のエスカレーションと人間の追認の関所**で代替する。
 
 ---
 

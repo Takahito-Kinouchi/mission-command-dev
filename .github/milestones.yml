@@ -7,7 +7,7 @@
 # プロダクトのロードマップに合わせて置換する
 - title: "Phase 0 — 基盤"
   state: open
-  description: "リポジトリ初期化・CI/CD・基盤整備（例。プロダクトのロードマップに合わせて置換）（area:example-backend）。"
+  description: "リポジトリ初期化・CI/CD・基盤整備（例。プロダクトのロードマップに合わせて置換）。"
 - title: "Phase 1 — 最初の機能"
   state: open
-  description: "最初の主要機能の実装（例。プロダクトのロードマップに合わせて置換）（area:example-frontend）。"
+  description: "最初の主要機能の実装（例。プロダクトのロードマップに合わせて置換）。"

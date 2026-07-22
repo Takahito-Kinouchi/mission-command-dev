@@ -1,6 +1,6 @@
 # PR レビュールーチン — レビュープロンプト
 
-> claude.ai のルーチンに登録するプロンプト。`main` を base とする open な PR（`campaign/*` → `main` の追認前レビュー、および単独 Issue の `main` 直 PR を含む）を定期的に検出し、Opus モデルでコードレビューを行う（原型: family-tasks#288 / [ADR 0011](../decisions/0011-pr-review-routine.md)）。
+> claude.ai のルーチンに登録するプロンプト。`main` を base とする open な PR（`campaign/*` → `main` の追認前レビュー、および単独 Issue の `main` 直 PR を含む）を定期的に検出し、Opus モデルでコードレビューを行う。
 > 対象リポジトリ: `{{OWNER}}/{{REPO}}`。
 > このルーチンは**レビュー結果を提示するのみ**で、承認・マージは行わない（追認の関所は変えない。[`docs/SOP.md` §5](../SOP.md#5-ラベルのステートマシン誰が遷移させるか)）。
 
