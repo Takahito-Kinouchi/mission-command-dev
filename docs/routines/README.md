@@ -1,7 +1,7 @@
 # claude.ai ルーチン — 設定ガイド
 
 > 任務型指揮の運用を claude.ai の「ルーチン（routine）」機能で半自動化するための設定ガイド。
-> 設計の根拠は [ADR 0005](../decisions/0005-claude-routine-auto-dispatch.md)、運用手順は [`docs/SOP.md` §4–§6](../SOP.md#4-命令審査ゲートルーチン)。
+> 運用手順は [`docs/SOP.md` §4–§6](../SOP.md#4-命令審査ゲートルーチン)。
 
 このディレクトリには、claude.ai 上で人間が登録する4本のルーチンと、それぞれが Claude に渡すプロンプトを置く。
 
@@ -9,8 +9,8 @@
 |---|---|---|---|
 | 審査ルーチン | [`command-review.md`](./command-review.md) | 新規イシューの命令審査（SOP §4） | `status:triage` → `status:ready` / `status:needs-clarification` |
 | ディスパッチルーチン | [`dispatch.md`](./dispatch.md) | 審査済みイシューの定期着手 | `status:ready` → `status:in-progress`（以降 SOP §1） |
-| PR レビュールーチン | [`pr-review.md`](./pr-review.md) | `main` 向け open PR の Opus コードレビュー（[ADR 0011](../decisions/0011-pr-review-routine.md)） | `main` 向け open PR → レビューコメント（+ 指摘があれば `needs:human-review`） |
-| 複雑度リファクタリングルーチン | [`complexity-refactor.md`](./complexity-refactor.md) | 複雑度ホットスポットの検出→リファクタリング Issue 起票（[ADR 0013](../decisions/0013-complexity-refactor-routine.md)） | 複雑度計測 → `status:triage` Issue（+`type:chore`） |
+| PR レビュールーチン | [`pr-review.md`](./pr-review.md) | `main` 向け open PR の Opus コードレビュー | `main` 向け open PR → レビューコメント（+ 指摘があれば `needs:human-review`） |
+| 複雑度リファクタリングルーチン | [`complexity-refactor.md`](./complexity-refactor.md) | 複雑度ホットスポットの検出→リファクタリング Issue 起票 | 複雑度計測 → `status:triage` Issue（+`type:chore`） |
 
 > **第三の遷移主体（GitHub Actions、Claude を起動しない）**: `status:triage` → `status:ready` の
 > 同じ辺は、campaign 配下の子イシューに限り `campaign-automerge` workflow の cascade ステップ
@@ -23,19 +23,18 @@
 
 ## なぜルーチンか（GitHub Actions ではなく）
 
-[ADR 0003](../decisions/0003-manual-invocation-no-auto-trigger.md) は、GitHub Actions / API トリガーでの自動起動を **GH Actions の利用時間消費**などを理由に破棄していた。claude.ai のルーチンは GitHub Actions とは別経路で Claude を定期実行するため、その懸念を生じさせない。[ADR 0005](../decisions/0005-claude-routine-auto-dispatch.md) でルーチン経由の自動化を採用した。**GitHub のイシューイベント / API で Claude を起動する配線は引き続き設けない。**
+claude.ai のルーチンは GitHub Actions とは別経路で Claude を定期実行するポーリング型の仕組みである。**GitHub のイシューイベント / API で Claude を起動する配線は設けない**——起動の制御は人間が握る（ルーチンの実行間隔設定を含む）。
 
 上記の cascade（GitHub Actions）はこの原則に抵触しない: `campaign-automerge` workflow は
 **Claude を一切起動しない**——`gh issue edit` でラベルを書き換えるだけの機械的な label sync であり、
-ADR 0003/0005 が禁じているのは「GitHub イベントで Claude（AI エージェント）を起動する配線」であって、
 Claude を介さないラベル遷移の自動化そのものではない（`issue/* または claude/* → campaign/*` の自動 squash merge も
-同じ理由で [ADR 0009](../decisions/0009-campaign-automerge-exception.md) の限定例外として既に認められている）。
+同じ理由で SOP §11.2 の限定例外として認められている）。
 
 ## 登録手順
 
 これら4本のプロンプトは、claude.ai の「ルーチン（routine / スケジュール実行）」機能に**人間が手動で登録**する。ルーチンはファイル参照ではなくプロンプト本文の直接貼り付けを受け取る仕組みのため、`docs/routines/*.md` を自動で読み込ませることはできない——都度このディレクトリのファイルをコピー＆ペーストして登録する。
 
-`/mission-command:init` を実行済みであれば、このディレクトリ内の `{{OWNER}}/{{REPO}}` プレースホルダは導入先リポジトリのスラッグに**置換済み**になっている。以降の手順はその前提で進める（未実行の場合は先に `/mission-command:init` を実行するか、`{{OWNER}}/{{REPO}}` を手動で置換してから進める）。
+`/mission-command:init` を実行済みであれば、このディレクトリ内の OWNER/REPO のプレースホルダ（二重波括弧表記）は `/mission-command:init` の置換で導入先のスラッグに置換済みになっている。以降の手順はその前提で進める（未実行の場合は先に `/mission-command:init` を実行するか、OWNER/REPO のプレースホルダを手動で置換してから進める）。
 
 1. claude.ai にログインし、Claude Code（web）で導入先リポジトリ `{{OWNER}}/{{REPO}}` に接続できることを確認する。
 2. claude.ai の「ルーチン」から新規ルーチンを4本作成する。各ルーチンのプロンプト欄に、対応するファイルの本文をそのままコピー＆ペーストする（ファイル参照だけでは実行されない点に注意）。
@@ -67,7 +66,7 @@ Claude を介さないラベル遷移の自動化そのものではない（`iss
 ルーチンは「How をいつ起こすか」を自動化するだけで、人間の三点（①意図＝Issue 起票、②制約＝[ROE](../ROE.md)、③結果＝追認マージ）は侵さない。
 
 - **自己マージ禁止（Claude / ルーチン）**: Claude ルーチン・Claude Code はマージ操作を実行しない。
-  `issue/* → campaign/*` の PR は GitHub Actions workflow が条件付きで自動マージする（限定例外。[ADR 0009](../decisions/0009-campaign-automerge-exception.md)）。
+  `issue/* → campaign/*` の PR は GitHub Actions workflow が条件付きで自動マージする（限定例外。[SOP §11.2](../SOP.md#112-自動マージの条件)）。
   `campaign/* → main / release` は人間の一票（deny-list でハーネス強制）。
 - **ROE は人間が握る層**: ルーチンは `docs/ROE.md` を編集しない。不可逆・密結合に到達したら統制型へ回帰し `status:awaiting-human` でエスカレーション（[SOP §6](../SOP.md#6-起動エスカレーション)）。
 - **冪等・多重起動耐性**: 同一イシューを二重に着手しない。着手の最初に `status:in-progress` を付与して可視化する（[SOP §1](../SOP.md#1-標準手順着手--pr-まで)）。

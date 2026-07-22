@@ -3,10 +3,8 @@
 *原型プロジェクト family-tasks で作成された運用手順書。GitHub Free + private の制約下を前提に
 書かれているため、有料プラン・public リポジトリではネイティブのブランチ保護 / Ruleset の併用も検討すること。*
 
-> **位置づけ**: MC-6（原型: family-tasks#8）の
-> 機械強制 ROE + 追認の関所を、**GitHub Free + private** という制約下で実現する手順書。
-> 関連: [`docs/ROE.md`](../ROE.md)（§5 機械強制対応表）／[`docs/SOP.md`](../SOP.md)（§5 追認の関所）／
-> 決定記録 [`docs/decisions/0002-branch-protection-on-github-free.md`](../decisions/0002-branch-protection-on-github-free.md)。
+> **位置づけ**: 機械強制 ROE + 追認の関所を、**GitHub Free + private** という制約下で実現する手順書。
+> 関連: [`docs/ROE.md`](../ROE.md)（§5 機械強制対応表）／[`docs/SOP.md`](../SOP.md)（§5 追認の関所）。
 
 ---
 
@@ -15,7 +13,7 @@
 本リポジトリは **private** かつ **GitHub Free**。GitHub のブランチ保護ルールも Repository
 Rulesets も **private では GitHub Pro 以上が必要**で、無料プランでは使えない。さらに単独
 オーナーのため CODEOWNERS の自動レビュー要求も成立しない。**有料化・public 化はしない方針**
-（ADR 0002）のため、ネイティブ保護は採らず、以下の擬似強制スキームに一本化する。
+のため、ネイティブ保護は採らず、以下の擬似強制スキームに一本化する。
 
 ## 1. ポリシー対応表
 
@@ -76,10 +74,8 @@ bash scripts/bootstrap-dev-hooks.sh         # pre-commit / commit-msg / pre-push
 | campaign への直接 push 禁止 | 運用ルール（SOP §11.3） | 規律（GitHub Free では強制不可） |
 | campaign → main は人間判断 | AI 自己マージ deny-list（§3）+ 運用ルール | ハード強制 + 規律 |
 
-campaign → main の **PR 作成のみ**はキャンペーン完了時に `campaign-automerge` workflow が自動生成する
-（[ADR 0012](../decisions/0012-campaign-to-main-pr-autocreate.md)）。作成主体（workflow）とマージ主体
-（人間の一票）は別であり、上表の「campaign → main は人間判断」は PR の**マージ**にのみ適用される
-（[ADR 0009](../decisions/0009-campaign-automerge-exception.md) / [ADR 0012](../decisions/0012-campaign-to-main-pr-autocreate.md)）。
+campaign → main の **PR 作成のみ**はキャンペーン完了時に `campaign-automerge` workflow が自動生成する。
+作成主体（workflow）とマージ主体（人間の一票）は別であり、上表の「campaign → main は人間判断」は
+PR の**マージ**にのみ適用される。
 
-自動マージの詳細条件・設計判断は [ADR 0008](../decisions/0008-campaign-automerge-workflow.md) と
-[SOP §11](../SOP.md#11-campaign-ブランチ運用ai-エージェント向け) を参照。
+自動マージの詳細条件は [SOP §11](../SOP.md#11-campaign-ブランチ運用ai-エージェント向け) を参照。

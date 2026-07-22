@@ -1,6 +1,6 @@
 # ディスパッチルーチン — 定期着手プロンプト
 
-> claude.ai のルーチンに登録するプロンプト。命令審査に合格した `status:ready` のイシューを定期的に着手起動する（[ADR 0005](../decisions/0005-claude-routine-auto-dispatch.md)）。
+> claude.ai のルーチンに登録するプロンプト。命令審査に合格した `status:ready` のイシューを定期的に着手起動する。
 > 対象リポジトリ: `{{OWNER}}/{{REPO}}`。
 
 ---

@@ -5,7 +5,7 @@
 CI 分数を節約したい場合の選択肢）。導入する場合は各 workflow の `runs-on` を差し替える。*
 
 > 自 PC に GitHub Actions のセルフホストランナーを登録・常駐化し、**private を維持したまま**
-> CI を分数無制限で回すための手順。決定の根拠は [`docs/decisions/0006-self-hosted-runner-vs-public.md`](../decisions/0006-self-hosted-runner-vs-public.md)。
+> CI を分数無制限で回すための手順。
 > 関連 ROE: 機密情報をコミット/ログ露出しない（[`docs/ROE.md` §2](../ROE.md)）。
 
 この文書は**ローカル環境の Claude Code がこれを参照して設定を実行できる**粒度で書く。
@@ -16,7 +16,7 @@ CI 分数を節約したい場合の選択肢）。導入する場合は各 work
 ## 0. 前提・安全方針
 
 - **private リポジトリ専用**。public 化したリポジトリでセルフホストランナーを使ってはならない
-  （fork PR が自 PC で任意コードを実行しうる。[ADR 0006](../decisions/0006-self-hosted-runner-vs-public.md)）。
+  （fork PR が自 PC で任意コードを実行しうる）。
 - ランナーは **Docker コンテナで実行**する（macOS 環境を汚染しない・可逆）。
   `myoung34/github-runner:ubuntu-jammy` イメージを使用。
 - ジョブ隔離は Docker ランナーコンテナ自体が担う（workflow 側の `container:` は不要）。
@@ -190,7 +190,7 @@ launchctl unload ~/Library/LaunchAgents/com.github.actions.runner.plist
 - 既定 **5レプリカで最大5ジョブ並列**。1台の PC リソース（CPU/RAM）を各ジョブが分け合うため、
   重いジョブ（`pnpm install` / Playwright 等）が重なると遅くなる。台数は `deploy.replicas` /
   `--scale` で調整する。
-- Free + private のままなのでネイティブのブランチ保護 / Ruleset は使えない（[ADR 0002](../decisions/0002-branch-protection-on-github-free.md)）。
+- Free + private のままなのでネイティブのブランチ保護 / Ruleset は使えない（[`docs/ops/branch-protection.md`](./branch-protection.md)）。
 
 ---
 

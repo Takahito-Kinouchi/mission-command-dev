@@ -10,9 +10,9 @@ body:
       value: |
         ## 命令様式（Auftrag）
         この Issue は**部隊への命令**です。以下の **5項目** が揃って初めて「**有効な命令**」になります（[`docs/SOP.md` §4 命令審査ゲート](../blob/main/docs/SOP.md)）。
-        起票後に審査ルーチン（claude.ai の routine／[ADR 0005](../blob/main/docs/decisions/0005-claude-routine-auto-dispatch.md)）が命令審査（AI）を回し、5項目の充足を判定します。合格すると `status:ready`（自動ディスパッチ待ち）へ、不足があると `status:needs-clarification` で差し戻されます。
+        起票後に審査ルーチン（claude.ai の routine）が命令審査（AI）を回し、5項目の充足を判定します。合格すると `status:ready`（自動ディスパッチ待ち）へ、不足があると `status:needs-clarification` で差し戻されます。
 
-        > **ROE はリポジトリ全体の単一レイヤー**（[`docs/ROE.md`](../blob/main/docs/ROE.md)）であり、イシュー単位では切りません。命令固有の制約は ④受け入れ条件（検証可能）／②最終状態 として表現してください（決定: `docs/decisions/0001-no-per-issue-roe.md`）。
+        > **ROE はリポジトリ全体の単一レイヤー**（[`docs/ROE.md`](../blob/main/docs/ROE.md)）であり、イシュー単位では切りません。命令固有の制約は ④受け入れ条件（検証可能）／②最終状態 として表現してください。
 
   - type: textarea
     id: intent

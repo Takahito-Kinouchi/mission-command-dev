@@ -14,7 +14,7 @@ SOP は **AI 側が持つ作法**であり、「迷ったらこう動け」と�
 
 ## 1. 標準手順（着手 → PR まで）
 
-> **起動はルーチンの定期ディスパッチ、または人間の手動起動による。** ディスパッチルーチン（claude.ai の routine）が `status:ready` のイシューを選び Claude Code を起動する（[ADR 0005](./decisions/0005-claude-routine-auto-dispatch.md)）。人間が手動で起動してもよい。以下は起動後に AI が踏む手順。
+> **起動はルーチンの定期ディスパッチ、または人間の手動起動による。** ディスパッチルーチン（claude.ai の routine）が `status:ready` のイシューを選び Claude Code を起動する（§6）。人間が手動で起動してもよい。以下は起動後に AI が踏む手順。
 
 1. **着手指示を受けた瞬間、最初の動作としてラベルを貼り替える。** 計画立案・worktree 作成・調査・コードのいずれにも触れる前に、該当 Issue へ `status:in-progress` を付与し `status:ready` を外す（着手の可視化。§5）。これは「着手したら直ちに」ではなく**着手の一番最初の操作**として行う — 後回しにすると `status:ready` のまま別エージェントに二重着手される窓が開くため、複数エージェントが非同期並列で動く前提では他の何より先に「対応中」を一覧へ出す。**続いて**実装計画を立てる（plan-first。命令審査（§4）は審査ルーチンが起票後に実施済みで、着手対象は原則 `status:ready`）。**例外**：手動起動で未審査（`status:triage`）のイシューに着手する場合のみ、ラベル貼り替えの前にその場で §4 の命令審査を踏む（合格 → `status:in-progress` を付与、不備 → `status:needs-clarification`）。続いて可逆性・結合度を判定し、不可逆・密結合なら **ROE に従い統制型へ回帰**して人間に委ねる（[`docs/ROE.md` §1](./ROE.md#1-不可逆密結合操作リスト統制型に回帰--ai-に委譲しない)）。続いて**直ちに §1.3 の着手時コメントを Issue に投稿する**（ラベル遷移と同時に省略しない）。
 2. **worktree を作成し、依存関係をインストールする（必須）。** Issue 間を分離し並列稼働を可能にする。同一 paths の競合を避ける。worktree は依存関係ディレクトリ（例: `node_modules`）を共有しないため、作成直後に依存関係インストールコマンドを実行してから実装に入ること（未インストールのまま進むとコマンドが見つからずエラーになる）。
@@ -196,15 +196,15 @@ PLAN の狙い「local・CI の結果一致」のため、**CI ワークフロ�
 
 ## 4. 命令審査ゲート（ルーチン）
 
-Issue（命令 / Auftrag）は5項目が揃って初めて「有効な命令」。命令審査は**審査ルーチン（claude.ai の routine）が起票後に回す手順**（[ADR 0005](./decisions/0005-claude-routine-auto-dispatch.md)。プロンプトは [`docs/routines/command-review.md`](./routines/command-review.md)）。新規 Issue はテンプレ既定で `status:triage`（命令審査待ち）として起票される。
+Issue（命令 / Auftrag）は5項目が揃って初めて「有効な命令」。命令審査は**審査ルーチン（claude.ai の routine）が起票後に回す手順**（プロンプトは [`docs/routines/command-review.md`](./routines/command-review.md)）。新規 Issue はテンプレ既定で `status:triage`（命令審査待ち）として起票される。
 
 1. 意図（Intent / What・Why）
 2. 最終状態（End State / Definition of Done）
 3. 受け入れ条件（検証可能）
-4. 指揮様式（`control-mode:mission` / `directive`）— **可逆性 × 結合度**で判定する（不可逆・密結合 = 地雷原 → `directive`）。命令に渡るのはこの判定結果のみ。可逆性・結合度は判定の根拠であり、命令の出力として別個に持たせない（[ADR 0004](./decisions/0004-drop-reversibility-coupling-from-template.md)）。
+4. 指揮様式（`control-mode:mission` / `directive`）— **可逆性 × 結合度**で判定する（不可逆・密結合 = 地雷原 → `directive`）。命令に渡るのはこの判定結果のみ。可逆性・結合度は判定の根拠であり、命令の出力として別個に持たせない。
 5. 依存（Depends on #）/ 領域・Phase
 
-> **ROE はイシュー単位では切らない。** ROE はリポジトリ全体を対象とする単一レイヤー（[`docs/ROE.md`](./ROE.md)）であり、命令ごとに再掲しない。命令固有の制約は ROE ではなく **③受け入れ条件（検証可能）／②最終状態** として表現する（決定: [`docs/decisions/0001-no-per-issue-roe.md`](./decisions/0001-no-per-issue-roe.md)）。
+> **ROE はイシュー単位では切らない。** ROE はリポジトリ全体を対象とする単一レイヤー（[`docs/ROE.md`](./ROE.md)）であり、命令ごとに再掲しない。命令固有の制約は ROE ではなく **③受け入れ条件（検証可能）／②最終状態** として表現する。
 
 - 審査ルーチンが `status:triage` のオープン Issue を検出し、AI が5項目の充足を判定する。
 - **合格** → `status:triage` を外し `status:ready`（自動ディスパッチ待ちの在庫）を付与（§5）。以降はディスパッチルーチン（または人間）が着手を起こす。
@@ -228,8 +228,6 @@ Issue（命令 / Auftrag）は5項目が揃って初めて「有効な命令」�
 | `status:awaiting-human` | 人間の追認 or 例外指示待ち | AI（エスカレーション / マージ前） |
 | `status:blocked` | 依存未完 or 停止条件 | AI / 人間 |
 | `status:done` | マージ完了 | **マージ（人間）** |
-
-> **ステートマシンの変遷。** [ADR 0003](./decisions/0003-manual-invocation-no-auto-trigger.md) で命令審査を着手時へ移した結果、`status:ready` は滞留時間ゼロの空状態となり（原型: family-tasks#52）**廃止**、`status:triage`（審査待ち）は `status:backlog` へ**改称**された。その後 [ADR 0005](./decisions/0005-claude-routine-auto-dispatch.md) で claude.ai のルーチンによる自動審査・定期ディスパッチを採用し、`status:triage`（命令審査待ち）と `status:ready`（審査済み・ディスパッチ待ちの在庫）を**再導入**。`status:backlog` は自動フロー外の任意の保留（人間が退避）へ役割を変えた。
 
 **主要な遷移（エッジ）:** ラベルは上表の順送りだけでなく、差し戻し・依存待ちの逆流もある。許可する遷移:
 
@@ -256,7 +254,7 @@ Issue（命令 / Auftrag）は5項目が揃って初めて「有効な命令」�
 
 ## 6. 起動・エスカレーション
 
-- **ルーチンによる自動化 ＋ 手動起動の併用**: claude.ai のルーチンが ①`status:triage` の命令審査（§4）と ②`status:ready` の定期ディスパッチ（着手起動）を回す（[ADR 0005](./decisions/0005-claude-routine-auto-dispatch.md)。プロンプト・設定ガイドは [`docs/routines/`](./routines/)）。人間が手動でイシューを選び Claude Code を起動してもよい。**GitHub のイシューイベントや API で Claude を自動起動する配線は引き続き設けない**（GH Actions の時間を消費せず、ADR 0003 の懸念を再導入しない）。起動後は §1 の標準手順に入る。
+- **ルーチンによる自動化 ＋ 手動起動の併用**: claude.ai のルーチンが ①`status:triage` の命令審査（§4）と ②`status:ready` の定期ディスパッチ（着手起動）を回す（プロンプト・設定ガイドは [`docs/routines/`](./routines/)）。人間が手動でイシューを選び Claude Code を起動してもよい。**GitHub のイシューイベントや API で Claude を自動起動する配線は設けない**（GH Actions の時間を消費せず、起動の制御は人間が握る）。起動後は §1 の標準手順に入る。
 - **並列制御**: worktree 分離 + 依存（`Depends on`）順序。同一 paths 競合を避ける。複数イシューを並列に動かすかは人間が起動時に判断する（WIP の機械的上限は設けない）。
 - **エスカレーション（例外指示を仰ぐ）** — 発火条件:
   1. **ROE 抵触 / 不可逆操作に到達**（[`docs/ROE.md` §1](./ROE.md#1-不可逆密結合操作リスト統制型に回帰--ai-に委譲しない)）
@@ -308,7 +306,7 @@ Claude の token / usage limit 到達・実行エラーによる停止は、通�
 | `code-review`（superpowers） | レビューエージェント（差分の正しさ・再利用・簡素化観点）。プッシュ前ローカル実行・所見を PR 本文のレビューレポート節に記載 | §1-8 / §1-10 / §2 |
 | `security-review` | セキュリティ観点のレビュー。プッシュ前ローカル実行・所見を PR 本文のレビューレポート節に記載 | §1-8 / §1-10 / §2 |
 | `gitleaks` | 機密情報スキャン | §1-6 / §2、ROE による機密コミット禁止の機械強制 |
-| Lizard（`uvx lizard@1.23.0`） | 複雑度計測（`scripts/complexity-report.sh`。ブロッキングゲートではない補助シグナル。要否判断は複雑度リファクタリングルーチンの AI が行う） | [ADR 0013](./decisions/0013-complexity-refactor-routine.md) |
+| Lizard（`uvx lizard@1.23.0`） | 複雑度計測（`scripts/complexity-report.sh`。ブロッキングゲートではない補助シグナル。要否判断は複雑度リファクタリングルーチンの AI が行う） | [`docs/routines/complexity-refactor.md`](./routines/complexity-refactor.md) |
 | `serena` | セマンティックなコード検索・シンボル単位の編集を MCP 経由でサブエージェントに提供するコードインテリジェンスツール | §1-3（サブエージェントの実装基盤に付随する MCP ツール）|
 
 調達方式・両環境（リモート/ローカル/CI）での同一動作は [`CLAUDE.md`](../CLAUDE.md) と [`docs/PLAN.md`](./PLAN.md#開発手法--任務型指揮mission-commandによる-ai-駆動開発) を参照。
@@ -441,8 +439,6 @@ main
 
 - PR の base が `campaign/*` である
 - PR の head が `issue/*` または `claude/*`（`claude/campaign*` を除く）である
-  （[ADR 0009](./decisions/0009-campaign-automerge-exception.md) の 2026-07-11 更新 /
-  原型: family-tasks#296）
 - `automerge:campaign` ラベルが付いている
 - PR が draft ではない
 - merge conflict がない
@@ -463,13 +459,10 @@ main
 squash merge が成功すると、workflow は `gh pr view --json closingIssuesReferences` で
 PR がクローズ参照する issue（`Closes`/`Fixes`/`Resolves` #NN、大小無視。カンマ区切りや
 複数行の列挙も含め GitHub 自身が解決する）を取得し、該当する各 issue に対して automerge 先の
-campaign branch 名と「`campaign → main` は人間の追認待ち」（[ADR 0009](./decisions/0009-campaign-automerge-exception.md)）
-である旨のコメントを投稿したうえでクローズする。これにより、base が `campaign/*` のため
-GitHub 標準の auto-close-on-merge が発火しない campaign 配下の issue が、automerge 後も
-`status:in-progress` のまま「稼働中」に見え続ける状態を防ぐ（詳細設計は
-[ADR 0008](./decisions/0008-campaign-automerge-workflow.md) の追記を参照）。
-
-詳細設計は [ADR 0008](./decisions/0008-campaign-automerge-workflow.md) を参照。
+campaign branch 名と「`campaign → main` は人間の追認待ち」である旨のコメントを投稿した
+うえでクローズする。これにより、base が `campaign/*` のため GitHub 標準の
+auto-close-on-merge が発火しない campaign 配下の issue が、automerge 後も
+`status:in-progress` のまま「稼働中」に見え続ける状態を防ぐ。
 
 ### 11.3 campaign branch への直接操作禁止
 
@@ -488,9 +481,8 @@ AI エージェントが campaign branch を操作できる範囲:
 自動マージ対象は issue branch → campaign branch に限定され、campaign → main は対象外。
 
 **PR の作成のみ**は、キャンペーンの最後の子イシューがマージされた時点で `campaign-automerge`
-workflow が自動生成する（§11.8 / [ADR 0012](./decisions/0012-campaign-to-main-pr-autocreate.md)）。
-これは「マージ待ちの PR を人間の前に用意する」工程の機械化であり、**マージそのものは従来どおり
-人間の明示判断**のまま変わらない（追認の関所は不変）。
+workflow が自動生成する（§11.8）。これは「マージ待ちの PR を人間の前に用意する」工程の
+機械化であり、**マージそのものは従来どおり人間の明示判断**のまま変わらない（追認の関所は不変）。
 
 ### 11.5 rebase 追従先
 
@@ -508,8 +500,7 @@ workflow が自動生成する（§11.8 / [ADR 0012](./decisions/0012-campaign-t
 
 **トリガー**: `campaign-automerge` workflow が自動マージした場合に加え、**人間が
 `issue/* → campaign/*` の PR を手動マージした場合**も同じ後処理（子イシューのクローズ +
-次イシューの `status:ready` cascade）が動く（2026-07-11 拡張。[ADR 0010](./decisions/0010-campaign-automerge-cascade-ready.md) の
-手動マージ経路節）。§11.3 のとおり campaign への手動マージは運用上避けるルールだが、
+次イシューの `status:ready` cascade）が動く。§11.3 のとおり campaign への手動マージは運用上避けるルールだが、
 GitHub Free では機械強制できないため、手動マージが起きても cascade が滞留しない安全網とする。
 `main` / `release` 宛 PR や campaign→campaign マージは対象外（共通の `Classify merge` ステップが
 base が `campaign/*` かつ head が `issue/*`・`claude/*`（`claude/campaign*` を除く）であることを
@@ -527,7 +518,7 @@ GitHub Actions の仕様による（automerge はインライン実行、手動�
    認識する語彙一式に合わせる）+ `#N` は、ブランチ名から番号が取れなかった場合のみのフォールバック
    として使う——本文はマージする側が自由に書ける地の文であり、ここだけを信頼すると
    無関係な作業の PR 本文に `Fixes #219` と書くだけで無関係な #219 側の cascade を誘発できてしまう
-   （セキュリティレビューで指摘された confused-deputy パターン。[ADR 0010](./decisions/0010-campaign-automerge-cascade-ready.md) 参照）。
+   （confused-deputy パターン）。
    「unresolved #219」「disclosed #218」のような地の文への誤爆を避けるため、
    closing keyword は単語境界で照合する。
 2. 子イシュー本体の `Parent: #N` フィールド（命令テンプレの「⑤-a 依存 (Depends on #)」節に
@@ -538,8 +529,7 @@ GitHub Actions の仕様による（automerge はインライン実行、手動�
    `type:epic` ラベル付き・open な Issue を列挙し推奨順リストに子イシュー番号が
    含まれるものを親 epic とみなす reverse-scan にフォールバックする
    （**キャンペーンブランチ名の文字列一致には依存しない**——epic body の
-   「Campaign branch:」表記と実ブランチ名は乖離しうるため。
-   [ADR 0010](./decisions/0010-campaign-automerge-cascade-ready.md) 参照）。
+   「Campaign branch:」表記と実ブランチ名は乖離しうるため）。
    reverse-scan で複数の open epic の推奨順リストに同じ子イシューが含まれる場合は
    **どちらか一方を推測せず**、マージされた PR にコメントを投稿して人間の確認を仰ぐ
    （Actions log は期限切れで消えるため、恒久的な記録として PR コメントを使う）。
@@ -558,8 +548,7 @@ GitHub Actions の仕様による（automerge はインライン実行、手動�
 - 次イシューが見つからない（推奨順の末尾、または見つからない）・closed・親 epic が見つからない、
   いずれの場合も何もせず Actions log に理由を `echo` するのみ（fail-open）。**ただし** `gh` API
   呼び出し自体が失敗した場合（レート制限・認証・ネットワーク障害など）は「見つからない」と
-  区別してジョブを失敗させ、Actions 上で可視化する（§ fail-open / ログ方式は
-  [ADR 0010](./decisions/0010-campaign-automerge-cascade-ready.md) 参照）。
+  区別してジョブを失敗させ、Actions 上で可視化する。
 
 **この cascade がなぜ §4 の命令審査ゲートを経由しないか**: campaign 配下の子イシューは、
 親 epic 自体が `control-mode:directive` として人間がレビュー・承認した時点で、各子イシューの
@@ -610,7 +599,7 @@ epic 起票後に子イシューの内容を差し替えるなど、epic レビ�
 
 §11.6 の cascade が「次イシューが epic の推奨順リストに存在しない」（＝マージされた子イシューが
 推奨順の最後）と判定した地点で、`campaign-automerge` workflow は追加で
-`campaign/* → main` の統合 PR を自動生成する（[ADR 0012](./decisions/0012-campaign-to-main-pr-autocreate.md)）。
+`campaign/* → main` の統合 PR を自動生成する。
 
 **トリガー**: cascade の最終地点。ただし推奨順の末尾に到達したことだけでは完了とみなさない——
 epic の推奨順リストに含まれる**全イシューが `CLOSED`** であることを改めて検証し、1件でも
@@ -618,37 +607,34 @@ epic の推奨順リストに含まれる**全イシューが `CLOSED`** であ�
 （並び替え・スキップによる誤検知を避けるため。fail-open）。
 
 **本文テンプレート**: 新規 `.github/PULL_REQUEST_TEMPLATE/campaign.md` を使う。
-`campaign-automerge.yml` は checkout ステップを持たない設計（[ADR 0008](./decisions/0008-campaign-automerge-workflow.md)）
-のため、テンプレートは GitHub contents API（`?ref=main`）で `main` 上の版を取得し、
-`__EPIC_NUMBER__` / `__CAMPAIGN_BRANCH__` / `__CHILD_ISSUES__` の3プレースホルダを
-bash のパラメータ展開のみで置換する（PR ブランチ側のコードは実行しない）。
+`campaign-automerge.yml` は checkout ステップを持たない設計（PR ブランチのコードを
+一切実行しない安全設計。§11.9 参照）のため、テンプレートは GitHub contents API
+（`?ref=main`）で `main` 上の版を取得し、`__EPIC_NUMBER__` / `__CAMPAIGN_BRANCH__` /
+`__CHILD_ISSUES__` の3プレースホルダを bash のパラメータ展開のみで置換する
+（PR ブランチ側のコードは実行しない）。
 
 **冪等性**: 同一 campaign ブランチに対して open な `campaign → main` PR が既にあれば、
 新規作成しない（`gh pr list --base main --head <branch> --state open` で確認）。
 
 **`automerge:campaign` を付けない理由**: base が `campaign/*` であることを要求する既存の
-自動マージガードにより base=`main` では無効であり、加えて
-[ADR 0009](./decisions/0009-campaign-automerge-exception.md) の主体区別
-（自動マージ対象は `issue → campaign` のみ）に抵触しないためあえて付与しない。
-base=`main` の PR は pr-review ルーチン（Opus、[ADR 0011](./decisions/0011-pr-review-routine.md)）の
+自動マージガードにより base=`main` では無効であり、加えて自動マージ対象を
+`issue → campaign` のみに限る主体区別に抵触しないためあえて付与しない。
+base=`main` の PR は pr-review ルーチン（Opus、[`docs/routines/pr-review.md`](./routines/pr-review.md)）の
 自動レビュー対象に自然に入る。
 
 **マージは人間**: 本節が自動化するのは PR の作成のみ。`campaign → main` のマージは
-引き続き人間の明示判断であり、追認の関所（§5）は不変。詳細な設計判断・却下した代替案は
-[ADR 0012](./decisions/0012-campaign-to-main-pr-autocreate.md) を正とする。
+引き続き人間の明示判断であり、追認の関所（§5）は不変。
 
 ### 11.9 campaign ブランチの main 追従同期
 
 **トリガー**: §11.6 の cascade と同じ eligibility。`issue/* → campaign/*` のマージ成功後
-（automerge / 手動マージの両方）、cascade・close-child-issue の後続ステップとして走る
-（原型: family-tasks#331）。
+（automerge / 手動マージの両方）、cascade・close-child-issue の後続ステップとして走る。
 
 **仕組み**: GitHub の "Merge a branch" API（`POST /repos/{repo}/merges`）で `main` を
 campaign ブランチへ**サーバサイドでマージ**する。`campaign-automerge.yml` は checkout
-ステップを持たない設計（[ADR 0008](./decisions/0008-campaign-automerge-workflow.md) /
-[ADR 0012](./decisions/0012-campaign-to-main-pr-autocreate.md)）のため、この API 呼び出しも
-PR ブランチのコードを一切 checkout・実行せず、名前付き ref 同士のマージを GitHub 側に
-依頼するのみで no-checkout 安全設計を維持する。
+ステップを持たない設計（本節・§11.8 とも、PR ブランチのコードを一切実行しない安全設計を
+共有する）のため、この API 呼び出しも PR ブランチのコードを一切 checkout・実行せず、
+名前付き ref 同士のマージを GitHub 側に依頼するのみで no-checkout 安全設計を維持する。
 
 **結果分岐**: レスポンスの HTTP ステータスコードに応じて分岐する
 （正典: `scripts/campaign-automerge-sync.sh` の `campaign_merge_status_action`）。
@@ -661,11 +647,9 @@ PR ブランチのコードを一切 checkout・実行せず、名前付き ref 
 - その他のステータス → 大声で fail（Actions ログに可視化）。直前に完了している
   `issue → campaign` のマージ自体はこのステップより前に既遂であり、ロールバックしない。
 
-**ADR 0009 の境界は不変**: これは `campaign → main` の統合ではない。ここで `main` は
+**`campaign → main` の境界は不変**: これは `campaign → main` の統合ではない。ここで `main` は
 常に campaign へ**マージされる側（head）**であり、`main` へ何かがマージされることはない。
-`campaign → main` のマージが人間の明示判断であるという [ADR 0009](./decisions/0009-campaign-automerge-exception.md)
-の主体区別に、本節は一切抵触しない。詳細な設計判断・却下した代替案は
-[ADR 0014](./decisions/0014-campaign-main-sync.md) を正とする。
+`campaign → main` のマージが人間の明示判断であるという主体区別（§11.4）に、本節は一切抵触しない。
 
 ---
 

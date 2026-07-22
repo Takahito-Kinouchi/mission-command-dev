@@ -5,8 +5,8 @@
 # ブランチかどうかの判定）と cascade ステップの BRANCH_ISSUE_NUM 抽出は、この
 # ファイルの関数と同じ正規表現をインラインの YAML 内に個別実装している。
 #
-# それらのワークフローは意図的に checkout ステップを持たない（ADR 0008 —
-# PR ブランチのコードを絶対に実行してはならないため）。したがって実行時に
+# それらのワークフローは意図的に checkout ステップを持たない（PR ブランチの
+# コードを絶対に実行してはならないため）。したがって実行時に
 # このファイルを source することはできず、インライン YAML のロジックと
 # ここの関数は手作業で同期を保つ必要がある。scripts/test-campaign-automerge-branch.sh
 # がその同期を drift guard（.github/workflows/campaign-automerge.yml の中に

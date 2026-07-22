@@ -170,7 +170,7 @@ Issue = 部隊への命令。`.github/ISSUE_TEMPLATE/mission.yml` を命令様�
 - **CI/CD**(GitHub Actions): PR 時に品質ゲート、`main` マージ時にデプロイ(プロジェクト固有のデプロイ手順・secrets はここに記入)。本番デプロイは不可逆操作のため自動化範囲とロールバック手順を ROE で明示。
 - **ドキュメント/設定**: `CLAUDE.md`(SOP/作法)、`docs/ROE.md`、`docs/SOP.md`、`.github/ISSUE_TEMPLATE/mission.yml`、`.claude/`(plugins/agents/skills 設定 + SessionStart フック)、pre-commit 設定(secrets スキャン)、README(セットアップ手順)。
 
-> 例（family-tasks）: 起動方式は claude.ai のルーチン自動化 ＋ 手動起動に確定(GitHub Actions / API からのエージェント dispatch は不採用。原型: family-tasks の ADR 0005 が ADR 0003 を上書き)。ルーチンの実行間隔は運用で調整。
+> 例（family-tasks）: 起動方式は claude.ai のルーチン自動化 ＋ 手動起動に確定(GitHub Actions / API からのエージェント dispatch は不採用)。ルーチンの実行間隔は運用で調整。
 
 ---
 
