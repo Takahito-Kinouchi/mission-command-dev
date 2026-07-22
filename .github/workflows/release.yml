@@ -1,0 +1,103 @@
+name: release
+
+# リリース＝main へのバージョン更新マージ（人間の追認）を起点にタグ・Release を自動作成する。
+#
+# plugin.json の version を正として読み、既に同名タグ（v<version>）があれば
+# 「バージョン未更新の通常マージ」とみなしログを出して何もせず成功終了する（冪等）。
+# 未存在なら scripts/test-version-consistency.sh で整合性を確認した上でタグ・Release を作る。
+# Release 本文は CHANGELOG.md の該当バージョン節をそのまま転記する（本文の二重管理をしない）。
+#
+# gh release create はタグが無ければ対象コミットにタグを作成した上で Release を作るため、
+# git tag / git push を別ステップに分ける必要がない（gh CLI 単体で完結）。
+on:
+  push:
+    branches: [main]
+    paths: ["plugins/mission-command/.claude-plugin/plugin.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          fetch-depth: 0 # タグ存在確認・CHANGELOG 抽出のため全履歴を取得
+
+      - name: Read version from plugin.json
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(jq -r '.version' plugins/mission-command/.claude-plugin/plugin.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "resolved version: $version"
+
+      - name: Verify version consistency
+        run: |
+          set -euo pipefail
+          bash scripts/test-version-consistency.sh
+
+      - name: Check if tag already exists
+        id: tag_check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if git ls-remote --tags origin "refs/tags/${tag}" | grep -q "refs/tags/${tag}$"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Skip when version unchanged
+        if: steps.tag_check.outputs.exists == 'true'
+        run: |
+          echo "既存バージョン — リリースなし（tag ${{ steps.tag_check.outputs.tag }} は既に存在する）"
+
+      - name: Extract CHANGELOG section
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          awk -v ver="$VERSION" '
+            BEGIN { pattern = "^## \\[" ver "\\]" }
+            $0 ~ pattern { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > /tmp/release-notes-raw.md
+
+          if [ ! -s /tmp/release-notes-raw.md ]; then
+            echo "error: CHANGELOG.md に [$VERSION] のセクションが見つからない" >&2
+            exit 1
+          fi
+
+          # 先頭・末尾の空行を落として本文だけを Release notes にする。
+          sed -e '/./,$!d' -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' \
+            /tmp/release-notes-raw.md > /tmp/release-notes.md
+
+          echo "----- release notes -----"
+          cat /tmp/release-notes.md
+          echo "--------------------------"
+
+      - name: Create tag and GitHub Release
+        if: steps.tag_check.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.tag_check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --notes-file /tmp/release-notes.md \
+            --target "$GITHUB_SHA"

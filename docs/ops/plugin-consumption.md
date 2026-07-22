@@ -50,3 +50,15 @@ Claude Code を起動すればそのまま `mission-command` プラグインの�
 ## (c) 公開前の注意
 
 GitHub へ push する前でも、`source` を `github` の代わりにローカルパス指定に差し替えれば手元のクローンを直接参照できる。
+
+---
+
+## (d) バージョンと更新
+
+プラグインは marketplace 参照で本家 main に追従する(更新が自動で流れる)。リリースは
+GitHub Releases / [`CHANGELOG.md`](../../CHANGELOG.md) で告知される。
+
+特定バージョンに固定したい場合は、以下のいずれかを取る。
+
+- リポジトリを fork して任意タグの状態を維持する。
+- ローカル clone を任意タグへ checkout し、`source` をそのローカルパスへ向ける(上記 (c) 参照)。
