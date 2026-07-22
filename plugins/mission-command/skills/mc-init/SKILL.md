@@ -69,6 +69,7 @@ description: テンプレート導入直後のプロジェクト初期化(プレ
    - `DEP_SCAN_CMD`
 4. **未確定の項目は空のままでよい**。空欄の項目に対応する品質ゲートは自動的に skip される(未導入のツールを無理に埋めない)。この点を必ずユーザーに明言し、後から埋め戻せることを伝える。
 5. `.mc/stack.conf` は**コミット対象**である(`.gitignore` で除外しない)。
+6. `.mc/template-version` を作成する — `jq -r .version plugins/mission-command/.claude-plugin/plugin.json > .mc/template-version`(導入元テンプレートの版の記録。将来本家の変更を取り込む際の diff 起点になる)。コミット対象。
 
 > **追認ポイント**: ヒアリング結果と生成した `.mc/stack.conf` の内容(埋めた項目・空欄にした項目とその理由)をユーザーに提示し、確認を取ってから STEP 3 へ進む。
 

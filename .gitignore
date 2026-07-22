@@ -1,0 +1,16 @@
+# Secrets — never commit (docs/ROE.md §2)
+.env
+.env.*
+*.pem
+
+# link-check (lychee) response cache
+.lycheecache
+
+# Claude Code local (personal, non-shared) settings
+.claude/settings.local.json
+
+# git worktree の作業ディレクトリ（Issue ごとの分離作業領域、main には含めない）
+.claude/worktrees/
+
+# OS / editor
+.DS_Store
