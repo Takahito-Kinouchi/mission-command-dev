@@ -1,0 +1,27 @@
+// markdownlint-cli2 設定（品質ゲート: markdownlint / Issue #15）。
+// 標準ルールセットを採用する（default: true）。例外は MD013・MD060。
+// 走査範囲（globs）と除外（ignores）をここに固定し、手元 / pre-commit / CI の三者一致を担保する。
+{
+  "globs": ["**/*.md"],
+  "ignores": [
+    "node_modules",
+    "**/node_modules/**",
+    ".superpowers/**",
+    // docs/superpowers/plans: agent-generated implementation plans; internal artifacts, not human docs.
+    "docs/superpowers/**",
+    // Serena memories: intentionally headerless dense notes (agent-consumed, not human docs);
+    // memory_maintenance.md is a vendor-shipped template, not hand-edited.
+    ".serena/memories/**",
+    // worktrees: scratch space for isolated development; test-results and generated files
+    // should not be linted as project documentation.
+    ".claude/worktrees/**"
+  ],
+  "config": {
+    "default": true,
+    // MD013（行長制限）: 表組み主体の日本語ドキュメントと非互換かつ自動修正不可のため無効化。
+    "MD013": false,
+    // MD060（テーブル列スタイル）: セパレータ行（|---|）とコンテンツ行（| text |）が
+    // 混在する既存スタイルと非互換。自動修正不可のため無効化（Issue #104）。
+    "MD060": false
+  }
+}

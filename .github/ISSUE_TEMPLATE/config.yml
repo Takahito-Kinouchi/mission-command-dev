@@ -1,0 +1,6 @@
+# blank issue を抑制し、命令様式（mission.yml）を既定化する（原型: family-tasks#4 / docs/SOP.md §4）。
+blank_issues_enabled: false
+contact_links:
+  - name: 設計の正 (docs/PLAN.md)
+    url: https://github.com/{{OWNER}}/{{REPO}}/blob/main/docs/PLAN.md
+    about: 要件定義・技術スタック・開発手法の設計。矛盾する場合は PLAN.md が正。

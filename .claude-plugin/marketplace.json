@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "mission-command",
+  "version": "0.1.0",
+  "description": "任務型指揮（Mission Command）による AI 駆動開発のスキルスイート",
+  "owner": {
+    "name": "kinotilus"
+  },
+  "plugins": [
+    {
+      "name": "mission-command",
+      "source": "./plugins/mission-command",
+      "description": "任務型指揮による AI 駆動開発のスキルスイート",
+      "version": "0.1.0"
+    }
+  ]
+}

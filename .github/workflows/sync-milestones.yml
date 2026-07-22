@@ -1,0 +1,67 @@
+name: sync-milestones
+
+# .github/milestones.yml を正本として GitHub 上の Milestone を作成/更新する。
+# main マージ時（milestones.yml 変更時）と手動実行で発火。組み込みトークンを使うため
+# 追加シークレットは不要。title をキーに、存在すれば PATCH・なければ POST する（冪等）。
+# 既存 Milestone の削除はしない（ROE: 破壊的削除は人間追認）。
+# gh は GitHub ホストランナー上で利用する（private でセルフホストに切り替える場合は
+# docs/ops/self-hosted-runner.md 参照）。yq は環境差を避けるため版固定で導入する。
+# milestones.yml 変更時のみ発火するため minutes 消費は無視できる。
+on:
+  push:
+    branches: [main]
+    paths: [".github/milestones.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: sync-milestones
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Install yq (pinned)
+        # ランナーに yq が入っている前提を置かない。版を固定し SHA-256 を検証する。
+        # issues:write 権限の特権ジョブなので供給網を固める。
+        run: |
+          set -euo pipefail
+          YQ_VERSION="v4.45.4"
+          YQ_SHA256="b96de04645707e14a12f52c37e6266832e03c29e95b9b139cddcae7314466e69"
+          curl -fsSL -m 120 \
+            "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+            -o /tmp/yq
+          echo "${YQ_SHA256}  /tmp/yq" | sha256sum -c -
+          sudo install -m 0755 /tmp/yq /usr/local/bin/yq
+          yq --version
+      - name: Apply milestones from manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # title<TAB>number のフラットな一覧（--paginate のページ連結でも安全）
+          existing=$(gh api --paginate "repos/$GH_REPO/milestones?state=all" \
+            --jq '.[] | [.title, .number] | @tsv')
+          count=$(yq 'length' .github/milestones.yml)
+          for i in $(seq 0 $((count - 1))); do
+            title=$(yq ".[$i].title" .github/milestones.yml)
+            state=$(yq ".[$i].state" .github/milestones.yml)
+            desc=$(yq ".[$i].description" .github/milestones.yml)
+            number=$(printf '%s\n' "$existing" \
+              | awk -F'\t' -v t="$title" '$1 == t { print $2; exit }')
+            if [ -n "$number" ]; then
+              echo "updating milestone #$number: $title"
+              gh api -X PATCH "repos/$GH_REPO/milestones/$number" \
+                -f title="$title" -f state="$state" -f description="$desc" >/dev/null
+            else
+              echo "creating milestone: $title"
+              gh api -X POST "repos/$GH_REPO/milestones" \
+                -f title="$title" -f state="$state" -f description="$desc" >/dev/null
+            fi
+          done

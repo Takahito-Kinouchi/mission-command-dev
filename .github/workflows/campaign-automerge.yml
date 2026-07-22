@@ -1,0 +1,825 @@
+name: campaign-automerge
+
+# Triggered when:
+# - A PR label changes / becomes ready / is pushed to (re-check on opt-in)
+# - The ci workflow completes (re-check when CI finishes)
+#
+# Security: pull_request_target is NOT used.
+# pull_request and pull_request_review run with default-branch permissions when
+# the PR is from the same repo (private, single-owner). workflow_run always runs
+# on the default branch code — never on PR branch code.
+on:
+  pull_request:
+    # `closed` is included so a *manual* merge of an issue/* -> campaign/* PR (a human
+    # merging by hand, which does NOT go through the automerge step below) still triggers
+    # the close-child-issue + status:ready cascade post-processing. A merge performed by
+    # this workflow's own GITHUB_TOKEN does not emit a further pull_request event, so the
+    # automerge path never double-fires via this trigger. See docs/SOP.md §11.6.
+    types: [labeled, unlabeled, ready_for_review, synchronize, opened, reopened, closed]
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  issues: write
+
+jobs:
+  automerge:
+    name: campaign-automerge
+    # ubuntu-latest by default; self-hosted is optional (docs/ops/self-hosted-runner.md).
+    runs-on: ubuntu-latest
+    # Fast-exit for pull_request events that target non-campaign branches.
+    # workflow_run events carry no PR base ref; they are checked inside the step.
+    if: |
+      github.event_name == 'workflow_run' ||
+      (github.event_name == 'pull_request' && startsWith(github.event.pull_request.base.ref, 'campaign/'))
+    steps:
+      - name: Resolve PR number
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER_DIRECT: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            # Find an open PR whose head SHA matches the completed workflow run.
+            PR_NUMBER=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+              -H "Accept: application/vnd.github+json" \
+              --jq '[.[] | select(.state == "open")] | .[0] | .number' 2>/dev/null || echo "")
+            if [ -z "$PR_NUMBER" ] || [ "$PR_NUMBER" = "null" ]; then
+              echo "No open PR found for sha=$HEAD_SHA — skipping"
+              echo "pr_number=" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            PR_NUMBER="$PR_NUMBER_DIRECT"
+          fi
+          echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+
+      - name: Check conditions and merge
+        id: merge
+        if: steps.resolve.outputs.pr_number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+
+          echo "=== campaign-automerge: checking PR #$PR_NUMBER ==="
+
+          # --- Fetch PR metadata ---
+          PR_JSON=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+          BASE_REF=$(echo "$PR_JSON" | jq -r '.base.ref')
+          HEAD_REF=$(echo "$PR_JSON" | jq -r '.head.ref')
+          IS_DRAFT=$(echo "$PR_JSON"  | jq -r '.draft')
+          MERGEABLE=$(echo "$PR_JSON" | jq -r '.mergeable')
+          HEAD_SHA=$(echo "$PR_JSON"  | jq -r '.head.sha')
+          # One label per line for grep -xF matching
+          LABELS=$(echo "$PR_JSON"    | jq -r '.labels[].name')
+
+          check_pr_gates() {
+            # --- Condition 0: PR must be open ---
+            # pull_request: labeled/unlabeled events fire on closed PRs too; skip cleanly
+            # instead of attempting merge and failing with a red job.
+            PR_STATE=$(echo "$PR_JSON" | jq -r '.state')
+            if [ "$PR_STATE" != "open" ]; then
+              echo "SKIP: PR #$PR_NUMBER is $PR_STATE (not open)"
+              exit 0
+            fi
+
+            # --- Condition 1: base ref must be campaign/* ---
+            if ! echo "$BASE_REF" | grep -qE '^campaign/'; then
+              echo "SKIP: base ref '$BASE_REF' is not campaign/* — not an auto-merge target"
+              exit 0
+            fi
+
+            # --- Condition 1b: head ref must be an issue branch (issue/* or claude/*) ---
+            # Accept both the issue/<N>-<slug> convention (docs/SOP.md §1) and the claude/*
+            # branch names the Claude Code web harness auto-generates for continuation
+            # sessions (e.g. claude/issue-261-continuation-7ngizk). A claude/campaign-*
+            # branch is a campaign branch, not an issue branch, and must never be
+            # auto-merged into another campaign branch — exclude it explicitly.
+            # Canonical, tested reference: scripts/campaign-automerge-branch.sh
+            # (campaign_head_ref_is_issue_branch) — keep both in sync.
+            if ! echo "$HEAD_REF" | grep -qE '^(issue/|claude/)'; then
+              echo "SKIP: head ref '$HEAD_REF' is not issue/* or claude/* — only issue→campaign merges are allowed"
+              exit 0
+            fi
+            if echo "$HEAD_REF" | grep -qE '^claude/campaign'; then
+              echo "SKIP: head ref '$HEAD_REF' is a claude/campaign-* branch (a campaign branch, not an issue branch) — campaign→campaign merges are not allowed"
+              exit 0
+            fi
+
+            # --- Condition 2: must not be main / release / release/* (safety double-check) ---
+            if echo "$BASE_REF" | grep -qE '^(main|release)(/|$)'; then
+              echo "SKIP: base ref '$BASE_REF' matches main/release guard — blocked"
+              exit 0
+            fi
+
+            # --- Condition 3: opt-in label automerge:campaign must be present ---
+            if ! echo "$LABELS" | grep -qxF "automerge:campaign"; then
+              echo "SKIP: 'automerge:campaign' label is absent — opt-in required"
+              exit 0
+            fi
+
+            # --- Condition 4: PR must not be a draft ---
+            if [ "$IS_DRAFT" = "true" ]; then
+              echo "SKIP: PR is a draft"
+              exit 0
+            fi
+
+            # --- Condition 5: blocking labels ---
+            for BLOCKING_LABEL in "status:blocked" "needs:human-review" "risk:db-migration" "risk:release"; do
+              if echo "$LABELS" | grep -qxF "$BLOCKING_LABEL"; then
+                echo "SKIP: blocking label '$BLOCKING_LABEL' is present — auto-merge halted"
+                exit 0
+              fi
+            done
+          }
+
+          check_pr_gates
+
+          # --- Condition 6: no merge conflicts ---
+          # mergeable == null means GitHub hasn't computed it yet; skip and retry on next event.
+          if [ "$MERGEABLE" = "false" ]; then
+            echo "SKIP: PR has merge conflicts (mergeable=false)"
+            exit 0
+          fi
+          if [ "$MERGEABLE" = "null" ]; then
+            echo "mergeability not yet computed — polling..."
+            for i in 1 2 3; do
+              sleep 10
+              PR_JSON=$(gh api "repos/$REPO/pulls/$PR_NUMBER")
+              MERGEABLE=$(echo "$PR_JSON" | jq -r '.mergeable')
+              HEAD_SHA=$(echo "$PR_JSON"  | jq -r '.head.sha')
+              LABELS=$(echo "$PR_JSON"    | jq -r '.labels[].name')
+              IS_DRAFT=$(echo "$PR_JSON"  | jq -r '.draft')
+              BASE_REF=$(echo "$PR_JSON"  | jq -r '.base.ref')
+              HEAD_REF=$(echo "$PR_JSON"  | jq -r '.head.ref')
+              if [ "$MERGEABLE" != "null" ]; then
+                echo "mergeability resolved: $MERGEABLE"
+                break
+              fi
+              echo "still null after attempt $i/3"
+            done
+            if [ "$MERGEABLE" = "null" ]; then
+              echo "SKIP: mergeability still not computed after retries — will recheck on next event"
+              exit 0
+            fi
+          fi
+          # Re-check mutable PR gates after polling refreshed PR_JSON.
+          check_pr_gates
+
+          if [ "$MERGEABLE" = "false" ]; then
+            echo "SKIP: PR has merge conflicts (mergeable=false)"
+            exit 0
+          fi
+
+          # --- Condition 7: all CI check runs must be completed and non-failing ---
+          # Exclude this workflow's own check-run: on pull_request triggers, GitHub registers
+          # "campaign-automerge" as in_progress before the step executes, which would cause
+          # a permanent SKIP if we counted it.
+          CHECKS_JSON=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs" \
+            --jq '.check_runs | map(select(.name != "campaign-automerge")) | map({name: .name, status: .status, conclusion: .conclusion})')
+
+          CHECKS_COUNT=$(echo "$CHECKS_JSON" | jq 'length')
+          if [ "$CHECKS_COUNT" = "0" ]; then
+            echo "SKIP: no CI check runs found for sha=$HEAD_SHA — CI may not have run yet"
+            exit 0
+          fi
+
+          PENDING=$(echo "$CHECKS_JSON" | jq -r '.[] | select(.status != "completed") | .name')
+          if [ -n "$PENDING" ]; then
+            echo "SKIP: CI check run(s) still in progress:"
+            echo "$PENDING"
+            exit 0
+          fi
+
+          BAD=$(echo "$CHECKS_JSON" | jq -r \
+            '.[] | select(.status == "completed") |
+             select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral") |
+             .name + " (" + .conclusion + ")"')
+          if [ -n "$BAD" ]; then
+            echo "SKIP: CI check run(s) have unacceptable conclusions:"
+            echo "$BAD"
+            exit 0
+          fi
+
+          echo "=== All conditions met — merging PR #$PR_NUMBER into $BASE_REF ==="
+
+          PR_TITLE=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json title --jq '.title')
+          gh pr merge "$PR_NUMBER" \
+            --repo "$REPO" \
+            --squash \
+            --delete-branch \
+            --match-head-commit "$HEAD_SHA" \
+            --subject "${PR_TITLE} (#${PR_NUMBER})"
+
+          echo "=== Merged successfully ==="
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+          echo "head_ref=$HEAD_REF" >> "$GITHUB_OUTPUT"
+          echo "base_ref=$BASE_REF" >> "$GITHUB_OUTPUT"
+
+      # Determines whether a campaign merge just happened that we should post-process
+      # (close the merged child issue + cascade status:ready to the next issue), and from
+      # which source. Two paths converge here:
+      #   - automerge: the "Check conditions and merge" step above merged the PR with this
+      #     workflow's GITHUB_TOKEN. A token-driven merge does NOT emit a further
+      #     "pull_request closed" event, so the post-merge work must run inline in this
+      #     same job (steps.merge.outputs.merged == 'true').
+      #   - manual: a human merged an issue/* -> campaign/* PR by hand (or via the CLI).
+      #     That fires a real "pull_request closed" event (merged == true), which the
+      #     automerge step above skips (Condition 0: the PR is already closed). The merge
+      #     step's gates were therefore not evaluated on this path, so Condition 1b is
+      #     re-asserted here before post-processing.
+      # See docs/decisions/0010-campaign-automerge-cascade-ready.md and docs/SOP.md §11.6.
+      - name: Classify merge
+        id: classify
+        if: steps.resolve.outputs.pr_number != ''
+        env:
+          MERGE_MERGED: ${{ steps.merge.outputs.merged }}
+          MERGE_HEAD_REF: ${{ steps.merge.outputs.head_ref }}
+          MERGE_BASE_REF: ${{ steps.merge.outputs.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+
+          # Automerge path: the merge step already enforced every gate (including Condition
+          # 1b) before merging, so its head/base refs are trusted as-is.
+          if [ "$MERGE_MERGED" = "true" ]; then
+            echo "eligible: automerge merged PR into '$MERGE_BASE_REF'"
+            {
+              echo "eligible=true"
+              echo "source=automerge"
+              echo "head_ref=$MERGE_HEAD_REF"
+              echo "base_ref=$MERGE_BASE_REF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Manual-merge path: only a real pull_request "closed" event with merged == true
+          # and a campaign/* base qualifies.
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$EVENT_ACTION" != "closed" ] \
+             || [ "$PR_MERGED" != "true" ] || ! printf '%s' "$PR_BASE_REF" | grep -qE '^campaign/'; then
+            echo "not eligible: no automerge merge, and not a manual merge into campaign/* — nothing to post-process"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Re-assert Condition 1b (the merge step's gates were skipped on this path): the
+          # head must be an issue branch (issue/* or claude/*, excluding claude/campaign* —
+          # a campaign->campaign merge must never cascade). Keep these regexes in sync with
+          # scripts/campaign-automerge-branch.sh (campaign_head_ref_is_issue_branch).
+          if ! printf '%s' "$PR_HEAD_REF" | grep -qE '^(issue/|claude/)'; then
+            echo "not eligible: manual-merge head ref '$PR_HEAD_REF' is not issue/* or claude/* — not a child-issue merge"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if printf '%s' "$PR_HEAD_REF" | grep -qE '^claude/campaign'; then
+            echo "not eligible: manual-merge head ref '$PR_HEAD_REF' is a claude/campaign-* branch (campaign->campaign) — not cascading"
+            echo "eligible=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "eligible: manual merge of '$PR_HEAD_REF' into '$PR_BASE_REF'"
+          {
+            echo "eligible=true"
+            echo "source=manual"
+            echo "head_ref=$PR_HEAD_REF"
+            echo "base_ref=$PR_BASE_REF"
+          } >> "$GITHUB_OUTPUT"
+
+      # Closes the child issue(s) the merged PR references via Closes/Fixes/Resolves.
+      # Runs for BOTH the automerge and manual-merge paths (see "Classify merge"): these
+      # PRs' base is campaign/*, not the default branch, so GitHub's native
+      # auto-close-on-merge never fires and the child issue would otherwise stay open +
+      # status:in-progress (Issue #280). Point of no return: the merge (by this workflow's
+      # automerge step, or by a human for a manual campaign merge) has already happened. A
+      # failure here must fail loudly (visible in Actions logs) but cannot and must not
+      # roll back the merge — it runs strictly after the merge and cannot revert it.
+      - name: Close referenced child issues
+        if: steps.classify.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          BASE_REF: ${{ steps.classify.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+
+          # Use GitHub's own closingIssuesReferences resolution (native Closes/Fixes/Resolves
+          # keyword parsing, including comma-separated and multi-line lists) instead of a
+          # custom parser. closingIssuesReferences can include cross-repo references (e.g.
+          # "Closes owner/other-repo#42"); filter to references in this same repo only —
+          # this repository's convention (docs/SOP.md §1-10) is always a plain `Closes #<N>`,
+          # and closing same-numbered issues in the wrong repo would be a much worse bug
+          # than the one this change fixes.
+          echo "=== Resolving closing-issue references via gh pr view ==="
+          CLOSING_ISSUES=$(gh pr view "$PR_NUMBER" --repo "$REPO" --json closingIssuesReferences \
+            --jq ".closingIssuesReferences[] | select(((.repository.owner.login // \"\") + \"/\" + (.repository.name // \"\")) == \"$REPO\") | .number")
+
+          if [ -z "$CLOSING_ISSUES" ]; then
+            echo "No closing-issue references found for PR #$PR_NUMBER — nothing to close"
+            exit 0
+          fi
+
+          echo "Closing issue(s) referenced by PR #$PR_NUMBER: $CLOSING_ISSUES"
+          COMMENT_BODY="実装が完了し、PR #${PR_NUMBER} は \`${BASE_REF}\` へマージされました。\`campaign\` → \`main\` の統合は人間の追認待ちです（ADR 0009 の限定例外運用）。"
+          CLOSE_FAILED=0
+          while IFS= read -r ISSUE_NUMBER; do
+            [ -z "$ISSUE_NUMBER" ] && continue
+            echo "--- Issue #$ISSUE_NUMBER ---"
+            # Each issue is attempted independently: one failure (e.g. bad permissions,
+            # already closed) must not stop the remaining issues from being processed.
+            if gh issue close "$ISSUE_NUMBER" --repo "$REPO" --reason completed --comment "$COMMENT_BODY"; then
+              echo "Closed issue #$ISSUE_NUMBER"
+            else
+              echo "::error::Failed to close issue #$ISSUE_NUMBER referenced by PR #$PR_NUMBER" >&2
+              CLOSE_FAILED=1
+            fi
+          done <<< "$CLOSING_ISSUES"
+          if [ "$CLOSE_FAILED" -eq 1 ]; then
+            echo "::error::One or more issue-close operations failed — see log above. The PR merge itself already succeeded and is unaffected." >&2
+            exit 1
+          fi
+
+      # Cascades status:ready to the next child issue in the parent campaign
+      # epic's recommended order, after an issue/* -> campaign/* merge. Runs for
+      # both the automerge and the manual-merge path — gated on the shared
+      # "Classify merge" eligibility (never for main/release PRs, nor for
+      # campaign->campaign merges — see that step's Condition 1b re-assertion).
+      # See docs/SOP.md §11.6 and
+      # docs/decisions/0010-campaign-automerge-cascade-ready.md.
+      # always() so a transient failure of the "Close referenced child issues" step does
+      # NOT skip the cascade: promoting the next issue is independent of closing the
+      # current one. The eligibility gate still fully guards this step (eligible is only
+      # 'true' when "Classify merge" ran and qualified the merge).
+      - name: Cascade next issue to status:ready
+        if: always() && steps.classify.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.resolve.outputs.pr_number }}
+          HEAD_REF: ${{ steps.classify.outputs.head_ref }}
+          BASE_REF: ${{ steps.classify.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+
+          echo "=== campaign-automerge cascade: PR #$PR_NUMBER merged, checking for next issue to promote ==="
+
+          # --- Fetches `gh issue view <N> --json <fields>`, distinguishing "issue doesn't ---
+          # --- exist" (safe — caller treats as absent) from any other gh/API failure (rate ---
+          # --- limit, auth, network), which fails the job loudly instead of being silently ---
+          # --- swallowed as if the issue were merely absent. ---
+          fetch_issue_json() {
+            local issue_num="$1" fields="$2"
+            local err_file out err
+            err_file=$(mktemp)
+            if out=$(gh issue view "$issue_num" --repo "$REPO" --json "$fields" 2>"$err_file"); then
+              rm -f "$err_file"
+              echo "$out"
+              return 0
+            fi
+            err=$(cat "$err_file")
+            rm -f "$err_file"
+            if echo "$err" | grep -qi "could not resolve to an issue\|not found"; then
+              echo ""
+              return 0
+            fi
+            echo "ERROR: gh issue view #$issue_num --json $fields failed unexpectedly: $err" >&2
+            exit 1
+          }
+
+          # --- Extracts the lines of a markdown heading's section from $1, given a heading ---
+          # --- name pattern $2 (awk ERE, matched right after "#"-level markers). Stops at the ---
+          # --- next heading of any level, or end of body if the section is the last one. ---
+          extract_section() {
+            local body="$1" pat="$2"
+            awk -v pat="$pat" '
+              BEGIN{found=0}
+              $0 ~ ("^#{1,6}[[:space:]]*" pat) {found=1; next}
+              found && /^#{1,6}[[:space:]]/ {exit}
+              found {print}
+            ' <<<"$body"
+          }
+
+          # --- Extract the recommended child-issue order from an epic body ---
+          # Prefers a numbered list under a "実行順序" heading (e.g. "1. #218 完了確認"),
+          # falling back to a plain "#NNN" bullet list under a "対象 Issue" heading when
+          # no numbered order section is present. Only lines that actually look like a
+          # list item ("1. #NNN ..." / "- #NNN ...") are read, and only the first #NNN
+          # token on each such line is taken — this avoids accidentally sweeping in
+          # unrelated "#NNN" mentions from trailing prose (e.g. a body with no heading
+          # after the last list, or a parenthetical aside on a list line) as if they were
+          # part of the order. Self-references to the epic issue itself (e.g. a trailing
+          # "N. #<epic> QA" entry) are filtered out.
+          extract_order() {
+            local body="$1"
+            local epic_num="$2"
+            local section
+            section=$(extract_section "$body" '実行順序')
+            if [ -z "$section" ]; then
+              section=$(extract_section "$body" '対象[[:space:]]*Issue')
+            fi
+            {
+              echo "$section" \
+                | grep -E '^[[:space:]]*([0-9]+[.)]|[-*])[[:space:]]*#[0-9]+' \
+                | sed -nE 's/^[[:space:]]*([0-9]+[.)]|[-*])[[:space:]]*#([0-9]+).*/\2/p' \
+                | awk -v epic="$epic_num" '$1 != epic'
+            } || true
+          }
+
+          # --- Returns the entry immediately after $2 in the newline-separated order $1 ---
+          find_next_in_order() {
+            local order="$1"
+            local target="$2"
+            echo "$order" | awk -v target="$target" '
+              found_target { print; exit }
+              $1 == target { found_target=1 }
+            '
+          }
+
+          # --- Resolve the parent epic for a closed child issue ---
+          # Primary: the child issue's own body carries a "Parent: #N" field (the convention
+          # actually used across every campaign child issue authored so far, e.g. #219/#220
+          # -> #217, #231-235 -> #230 — see the "⑤-a 依存 (Depends on #)" section of the
+          # mission issue template). That field is cross-checked against the candidate
+          # parent's own order list (a stale/wrong "Parent:" field must not silently
+          # misroute the cascade); on mismatch or fetch failure, falls through to the
+          # reverse-scan below rather than trusting the field blindly.
+          # Fallback: reverse-scan open type:epic issues and use the one whose extracted
+          # order list contains the child. If more than one open epic's order list contains
+          # the child (a plausible authoring mistake — e.g. a copy-pasted epic template),
+          # this is ambiguous: we deliberately do not guess, and post a PR comment (Actions
+          # logs expire; this doesn't) so a human notices the campaign has stalled instead
+          # of the cascade going quiet.
+          # On success, echoes two values separated by a newline: the parent epic number,
+          # then its body (which itself may span multiple lines) — callers must read the
+          # first line as the number and everything after as the body.
+          resolve_parent_epic() {
+            local child_num="$1"
+            local child_json child_body
+            child_json=$(fetch_issue_json "$child_num" body)
+            child_body=""
+            if [ -n "$child_json" ]; then
+              child_body=$(echo "$child_json" | jq -r '.body // ""')
+            fi
+
+            local parent_from_field
+            parent_from_field=$({ echo "$child_body" | grep -oiE '\bparent:[[:space:]]*#[0-9]+' | grep -oE '[0-9]+' | head -n1; } || true)
+
+            if [ -n "$parent_from_field" ]; then
+              local field_epic_json field_epic_body field_order
+              field_epic_json=$(fetch_issue_json "$parent_from_field" body)
+              if [ -n "$field_epic_json" ]; then
+                field_epic_body=$(echo "$field_epic_json" | jq -r '.body // ""')
+                field_order=$(extract_order "$field_epic_body" "$parent_from_field")
+                if echo "$field_order" | grep -qxF "$child_num"; then
+                  printf '%s\n%s\n' "$parent_from_field" "$field_epic_body"
+                  return 0
+                fi
+                echo "WARN: child #$child_num has 'Parent: #$parent_from_field' but does not appear in that epic's order list — falling back to reverse-scan" >&2
+              else
+                echo "WARN: child #$child_num has 'Parent: #$parent_from_field' but that issue could not be resolved — falling back to reverse-scan" >&2
+              fi
+            fi
+
+            # Reverse-scan: bounded — gh defaults to 30 without --limit.
+            local epics_json
+            epics_json=$(gh issue list --repo "$REPO" --label type:epic --state open --limit 200 --json number,body)
+
+            local matches="" matched_body=""
+            while IFS= read -r epic; do
+              local epic_num epic_body candidate_order
+              epic_num=$(echo "$epic" | jq -r '.number')
+              epic_body=$(echo "$epic" | jq -r '.body // ""')
+              candidate_order=$(extract_order "$epic_body" "$epic_num")
+              if echo "$candidate_order" | grep -qxF "$child_num"; then
+                matches="$matches $epic_num"
+                matched_body="$epic_body"
+              fi
+            done < <(echo "$epics_json" | jq -c '.[]')
+            matches="${matches# }"
+
+            local match_count
+            match_count=$(echo "$matches" | wc -w | tr -d ' ')
+
+            if [ "$match_count" -eq 0 ]; then
+              return 0
+            fi
+            if [ "$match_count" -gt 1 ]; then
+              echo "AMBIGUOUS: issue #$child_num appears in more than one open type:epic order list ($matches) — not guessing" >&2
+              AMBIGUOUS_COMMENT=$(printf '%s\n' \
+                '## campaign-automerge cascade: 手動確認が必要' \
+                '' \
+                "issue #$child_num の親 epic 候補が複数の open \`type:epic\`（$matches）に一致したため、" \
+                '次イシューへの `status:ready` 自動遷移を判断できませんでした。手動で確認し、' \
+                '必要であれば該当イシューを `status:ready` へ遷移してください。')
+              gh pr comment "$PR_NUMBER" --repo "$REPO" --body "$AMBIGUOUS_COMMENT" 2>&1 \
+                || echo "WARN: failed to post ambiguity notice for #$child_num to PR #$PR_NUMBER" >&2
+              return 0
+            fi
+            printf '%s\n%s\n' "$matches" "$matched_body"
+          }
+
+          # --- Create the campaign -> main PR once a campaign's last child issue merges ---
+          # Called when the cascade finds no next issue in the epic's recommended order
+          # (i.e. the just-merged child was last in sequence). Verifies the whole campaign
+          # is actually done (every issue in the order list closed — a reordered/skipped
+          # order list must not falsely trigger this on an earlier "last" position; the
+          # child this run just merged/closed is treated as known-closed without re-fetching
+          # it, to avoid a read-after-write lag falsely reading it as still open), then
+          # fetches the named PR template `.github/PULL_REQUEST_TEMPLATE/campaign.md` via
+          # the contents API (ref=main — this workflow has no checkout step by design, see
+          # ADR 0008, and must not execute code from the PR branch) and creates the
+          # campaign/* -> main PR with its placeholders substituted.
+          # Fail-open like the rest of this cascade: an incomplete campaign or an already
+          # existing open PR is not an error (echo + return 0). Only a failure to fetch the
+          # template or to create the PR is surfaced as return 1 (visible in Actions logs;
+          # does not roll back the merge that already happened).
+          create_campaign_to_main_pr() {
+            local epic="$1" order="$2" branch="$3" merged_child="$4"
+
+            if [ -z "$branch" ] || ! printf '%s' "$branch" | grep -qE '^campaign/'; then
+              echo "SKIP: head branch '$branch' is not campaign/* — not creating a campaign→main PR"
+              return 0
+            fi
+
+            local n state
+            while IFS= read -r n; do
+              [ -z "$n" ] && continue
+              # この run 自身が直前に close した子は既知で closed。API 再取得の read-after-write ラグで誤って未完扱いになるのを避ける。
+              [ "$n" = "$merged_child" ] && continue
+              state=$(fetch_issue_json "$n" state | jq -r '.state // ""')
+              if [ -z "$state" ] || [ "$state" != "CLOSED" ]; then
+                echo "SKIP: campaign epic #$epic not fully closed (issue #$n is ${state:-missing}) — not creating campaign→main PR"
+                return 0
+              fi
+            done <<< "$order"
+
+            local existing
+            existing=$(gh pr list --repo "$REPO" --base main --head "$branch" --state open --json number --jq '.[0].number // ""')
+            if [ -n "$existing" ]; then
+              echo "SKIP: an open campaign→main PR already exists for $branch (#$existing)"
+              return 0
+            fi
+
+            local template
+            if ! template=$(gh api "repos/$REPO/contents/.github/PULL_REQUEST_TEMPLATE/campaign.md?ref=main" --jq '.content' | base64 -d) || [ -z "$template" ]; then
+              echo "::error::campaign PR template (.github/PULL_REQUEST_TEMPLATE/campaign.md) could not be fetched" >&2
+              return 1
+            fi
+
+            local epic_title
+            epic_title=$(fetch_issue_json "$epic" title | jq -r '.title // ""')
+            if [ -z "$epic_title" ]; then
+              epic_title="campaign #$epic"
+            fi
+
+            local child_list="" title
+            while IFS= read -r n; do
+              [ -z "$n" ] && continue
+              title=$(fetch_issue_json "$n" title | jq -r '.title // ""')
+              if [ -n "$title" ]; then
+                child_list="${child_list}- #$n — $title"$'\n'
+              else
+                child_list="${child_list}- #$n"$'\n'
+              fi
+            done <<< "$order"
+
+            local body="$template"
+            body="${body//__EPIC_NUMBER__/$epic}"
+            body="${body//__CAMPAIGN_BRANCH__/$branch}"
+            body="${body//__CHILD_ISSUES__/$child_list}"
+
+            local pr_url
+            if pr_url=$(gh pr create --repo "$REPO" --base main --head "$branch" \
+                 --title "campaign #$epic: $epic_title" --body "$body"); then
+              echo "=== Created campaign→main PR: $pr_url ==="
+            else
+              echo "::error::Failed to create campaign→main PR for $branch (epic #$epic)" >&2
+              return 1
+            fi
+          }
+
+          # --- Determine which child issue this merge is "about" ---
+          # The PR body's closing-keyword text (close/closes/closed/fix/fixes/fixed/
+          # resolve/resolves/resolved #N, case-insensitive) is free text the PR author
+          # controls and isn't itself verified by GitHub in this flow (these PRs merge
+          # into campaign/*, not the default branch, so GitHub's native auto-close never
+          # fires — nothing else double-checks this text). Trusting it alone would let an
+          # unrelated "Fixes #N" mention in an otherwise-unrelated PR cascade the wrong
+          # issue. The merged PR's own head branch name is a stronger signal: Condition 1b
+          # in the "Check conditions and merge" step above already required it to match
+          # issue/* or claude/* (excluding claude/campaign*, see Condition 1b above). This
+          # repo's convention (docs/SOP.md §1) is issue/<N>-<slug>; the Claude Code web
+          # harness's continuation branches use claude/issue-<N>-<slug> instead. Anchor
+          # on the branch-derived issue number (extracted from issue/<N> or
+          # claude/issue-<N>) when available, and only fall back to the body text when
+          # the branch doesn't yield one.
+          # \b anchors the keyword to a word boundary so prose like "unresolved #219" or
+          # "disclosed #218" doesn't false-positive on the "resolved"/"closed" substring.
+          # Extract from issue/<N>-... or claude/issue-<N>-... (harness continuation branches).
+          # Canonical, tested reference: scripts/campaign-automerge-branch.sh (campaign_branch_issue_num).
+          BRANCH_ISSUE_NUM=$(echo "$HEAD_REF" | grep -oE '^(issue/|claude/issue-)[0-9]+' | grep -oE '[0-9]+' | head -n1 || true)
+
+          PR_BODY=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""')
+          CLOSED_ISSUES_FROM_BODY=$(echo "$PR_BODY" \
+            | grep -oiE '\b(close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)[[:space:]]*#[0-9]+' \
+            | grep -oE '[0-9]+' | sort -u || true)
+
+          if [ -n "$BRANCH_ISSUE_NUM" ]; then
+            if ! echo "$CLOSED_ISSUES_FROM_BODY" | grep -qxF "$BRANCH_ISSUE_NUM"; then
+              echo "WARN: PR body's closing-keyword issue(s) ($CLOSED_ISSUES_FROM_BODY) do not include the branch's own issue number ($BRANCH_ISSUE_NUM, from head ref '$HEAD_REF') — using the branch-derived issue number only, ignoring the body text as untrustworthy"
+            fi
+            CLOSED_ISSUES="$BRANCH_ISSUE_NUM"
+          else
+            echo "WARN: could not derive an issue number from head ref '$HEAD_REF' — falling back to PR body closing-keyword text only"
+            CLOSED_ISSUES="$CLOSED_ISSUES_FROM_BODY"
+          fi
+
+          if [ -z "$CLOSED_ISSUES" ]; then
+            echo "SKIP: could not determine a closed child issue for PR #$PR_NUMBER (neither branch name nor body text) — nothing to cascade"
+            exit 0
+          fi
+
+          for CHILD_NUM in $CLOSED_ISSUES; do
+            echo "--- resolving cascade for closed child issue #$CHILD_NUM ---"
+
+            RESOLUTION=$(resolve_parent_epic "$CHILD_NUM")
+            if [ -z "$RESOLUTION" ]; then
+              echo "SKIP: no parent epic resolved for closed issue #$CHILD_NUM (no matching 'Parent: #N' field, and no unambiguous open type:epic order-list match)"
+              continue
+            fi
+            PARENT_EPIC=$(echo "$RESOLUTION" | head -n1)
+            PARENT_BODY=$(echo "$RESOLUTION" | tail -n +2)
+
+            ORDER_LIST=$(extract_order "$PARENT_BODY" "$PARENT_EPIC")
+            if [ -z "$ORDER_LIST" ]; then
+              echo "SKIP: could not extract an order list from epic #$PARENT_EPIC's body (no 実行順序/対象 Issue section parsed, or it had no valid #NNN list items) — check the epic's heading format"
+              continue
+            fi
+
+            NEXT_NUM=$(find_next_in_order "$ORDER_LIST" "$CHILD_NUM")
+            if [ -z "$NEXT_NUM" ]; then
+              echo "issue #$CHILD_NUM is last in epic #$PARENT_EPIC's order — checking campaign completion for campaign→main PR"
+              create_campaign_to_main_pr "$PARENT_EPIC" "$ORDER_LIST" "$BASE_REF" "$CHILD_NUM" || exit 1
+              continue
+            fi
+
+            NEXT_JSON=$(fetch_issue_json "$NEXT_NUM" "state,labels")
+            if [ -z "$NEXT_JSON" ]; then
+              echo "SKIP: next issue #$NEXT_NUM (after #$CHILD_NUM in epic #$PARENT_EPIC) not found"
+              continue
+            fi
+
+            NEXT_STATE=$(echo "$NEXT_JSON" | jq -r '.state')
+            if [ "$NEXT_STATE" != "OPEN" ]; then
+              echo "SKIP: next issue #$NEXT_NUM is $NEXT_STATE (not open)"
+              continue
+            fi
+
+            NEXT_LABELS=$(echo "$NEXT_JSON" | jq -r '.labels[].name')
+            if echo "$NEXT_LABELS" | grep -qxF "status:blocked"; then
+              echo "SKIP: next issue #$NEXT_NUM has status:blocked — not touching"
+              continue
+            fi
+            if ! echo "$NEXT_LABELS" | grep -qxF "status:triage"; then
+              echo "SKIP: next issue #$NEXT_NUM does not have status:triage (already status:ready or later in the state machine) — not touching"
+              continue
+            fi
+
+            echo "=== Promoting issue #$NEXT_NUM: status:triage -> status:ready (cascade from #$CHILD_NUM, epic #$PARENT_EPIC) ==="
+            gh issue edit "$NEXT_NUM" --repo "$REPO" --remove-label "status:triage" --add-label "status:ready"
+
+            # Durable audit trail on the promoted issue itself (Actions logs expire; this doesn't).
+            COMMENT_BODY=$(printf '%s\n' \
+              '## Agent run — automatic status:ready cascade' \
+              '' \
+              "- トリガー: PR #$PR_NUMBER のマージ（issue #$CHILD_NUM をクローズ）" \
+              "- 親 epic: #$PARENT_EPIC の推奨順（実行順序 / 対象 Issue）に基づく" \
+              '- 遷移: `status:triage` → `status:ready`（campaign-automerge cascade, docs/SOP.md §11.6）')
+            gh issue comment "$NEXT_NUM" --repo "$REPO" --body "$COMMENT_BODY"
+          done
+
+      # Follow-along sync (Issue #331): after a successful issue/* -> campaign/* merge
+      # (auto or manual — same eligibility as the cascade), merge the latest `main` INTO the
+      # campaign branch so long-lived campaign branches don't drift from main and accumulate
+      # a large conflict at final QA.
+      #
+      # Mechanism: GitHub's "Merge a branch" REST API (POST /repos/{repo}/merges), which merges
+      # two refs SERVER-SIDE with NO checkout and NO code execution. This deliberately preserves
+      # the no-checkout safety precedent (ADR 0008 / 0012): the workflow never fetches or runs
+      # branch content — it only asks GitHub to merge two named refs, exactly like every other
+      # `gh api` operation here. Do NOT "simplify" this into actions/checkout + git merge + git
+      # push: that would reintroduce the write-permission-plus-branch-content risk ADR 0008 exists
+      # to avoid.
+      #
+      # This does NOT touch the campaign/* -> main boundary (ADR 0009): `main` is only ever the
+      # HEAD merged *into* campaign here; nothing is ever merged into `main`.
+      #   201 -> merged: campaign branch updated on GitHub's side (no push step needed).
+      #   204 -> already up to date: no-op.
+      #   409 -> conflict: do NOT auto-resolve; open (idempotently) a `main -> campaign` sync PR
+      #          so a human resolves it (ROE: conflicts are resolved by humans).
+      #   other -> fail loud (visible in Actions logs). Fail-open w.r.t. the merge that already
+      #          happened: this step runs strictly after it and cannot roll it back.
+      - name: Sync main into campaign branch
+        if: always() && steps.classify.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_REF: ${{ steps.classify.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+
+          echo "=== campaign follow-along sync: merging main into $BASE_REF ==="
+
+          if [ -z "$BASE_REF" ] || ! printf '%s' "$BASE_REF" | grep -qE '^campaign/'; then
+            echo "SKIP: base ref '$BASE_REF' is not campaign/* — nothing to sync"
+            exit 0
+          fi
+
+          RESP_BODY=$(mktemp)
+          CURL_CONFIG=$(mktemp)
+          # Pass the token via a curl config file (mktemp mode 600), NOT via -H on the command
+          # line, so it never appears on the process argv (/proc/<pid>/cmdline is readable by
+          # same-user processes). This matches the rest of the workflow, which keeps the token
+          # off argv by letting `gh` read it from the environment.
+          printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" > "$CURL_CONFIG"
+
+          MERGE_MSG="Merge main into ${BASE_REF} (campaign follow-along sync, #331)"
+          # `if !`-guard so a curl transport failure (DNS/network/timeout — distinct from an
+          # HTTP error status, which curl reports with exit 0 here) fails loud with a structured
+          # message instead of aborting bare under `set -e`.
+          if ! HTTP_CODE=$(curl -sS -o "$RESP_BODY" -w '%{http_code}' \
+            --config "$CURL_CONFIG" \
+            -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${REPO}/merges" \
+            -d "$(jq -nc --arg base "$BASE_REF" --arg head "main" --arg msg "$MERGE_MSG" \
+                  '{base: $base, head: $head, commit_message: $msg}')"); then
+            echo "::error::curl transport failure calling POST /repos/$REPO/merges for main -> $BASE_REF" >&2
+            rm -f "$RESP_BODY" "$CURL_CONFIG"
+            exit 1
+          fi
+          rm -f "$CURL_CONFIG"
+
+          case "$HTTP_CODE" in
+            201)
+              echo "SYNC: merged main into $BASE_REF — campaign branch now follows main"
+              ;;
+            204)
+              echo "SYNC: $BASE_REF already up to date with main — no-op"
+              ;;
+            409)
+              echo "SYNC: merge conflict merging main into $BASE_REF — will not auto-resolve; ensuring a sync PR exists"
+              EXISTING=$(gh pr list --repo "$REPO" --base "$BASE_REF" --head main --state open --json number --jq '.[0].number // ""')
+              if [ -n "$EXISTING" ]; then
+                echo "SYNC: main -> $BASE_REF sync PR already open (#$EXISTING) — leaving it for human resolution"
+              else
+                SYNC_BODY=$(printf '%s\n' \
+                  '## campaign follow-along sync: 手動コンフリクト解消が必要' \
+                  '' \
+                  "\`main\` を \`$BASE_REF\` へ自動追従マージしようとしましたが、コンフリクトのため自動解消できませんでした（Issue #331）。" \
+                  "この PR で \`main\` の変更を \`$BASE_REF\` に取り込み、コンフリクトを解消してください。" \
+                  '' \
+                  '- 自動解消はしません（コンフリクトは人間が解消する運用）。' \
+                  '- これは `campaign → main` の統合ではありません（ADR 0009 の境界には影響しません）。')
+                if PR_URL=$(gh pr create --repo "$REPO" --base "$BASE_REF" --head main \
+                     --title "sync: main → $BASE_REF (手動コンフリクト解消が必要)" --body "$SYNC_BODY"); then
+                  echo "SYNC: opened main -> $BASE_REF sync PR: $PR_URL"
+                else
+                  # A concurrent sibling run (another child issue merging into the same campaign
+                  # branch, also hitting 409) may have created the sync PR between our list check
+                  # and this create. Re-check before failing: if one now exists, that's benign.
+                  RECHECK=$(gh pr list --repo "$REPO" --base "$BASE_REF" --head main --state open --json number --jq '.[0].number // ""')
+                  if [ -n "$RECHECK" ]; then
+                    echo "SYNC: a concurrent run already opened the main -> $BASE_REF sync PR (#$RECHECK) — benign"
+                  else
+                    echo "::error::failed to open main -> $BASE_REF sync PR after conflict" >&2
+                    rm -f "$RESP_BODY"
+                    exit 1
+                  fi
+                fi
+              fi
+              ;;
+            *)
+              echo "::error::unexpected HTTP $HTTP_CODE from POST /repos/$REPO/merges (main -> $BASE_REF)" >&2
+              cat "$RESP_BODY" >&2 || true
+              rm -f "$RESP_BODY"
+              exit 1
+              ;;
+          esac
+          rm -f "$RESP_BODY"

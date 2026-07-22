@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledMcpjsonServers": ["serena"],
+  "extraKnownMarketplaces": {
+    "claude-code-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-code"
+      }
+    },
+    "superpowers-marketplace": {
+      "source": {
+        "source": "github",
+        "repo": "obra/superpowers-marketplace"
+      }
+    },
+    "mission-command": {
+      "source": {
+        "source": "github",
+        "repo": "Takahito-Kinouchi/mission-command-dev"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "frontend-design@claude-code-plugins": true,
+    "superpowers@superpowers-marketplace": true,
+    "mission-command@mission-command": true
+  },
+  "skillOverrides": {
+    "superpowers:finishing-a-development-branch": "off"
+  },
+  "permissions": {
+    "deny": [
+      "mcp__github__merge_pull_request",
+      "mcp__github__enable_pr_auto_merge",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr review:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "payload=$(cat); cmd=$(echo \"$payload\" | jq -r '.tool_input.command // \"\"'); if echo \"$cmd\" | grep -Eq '(^|[;&|]|[[:space:]])git[[:space:]]+commit([[:space:]]|$)'; then cwd=$(echo \"$payload\" | jq -r '.cwd // \".\"'); branch=$(git -C \"$cwd\" branch --show-current 2>/dev/null); [ \"$branch\" = \"main\" ] && echo '{\"continue\":false,\"stopReason\":\"直接 main へのコミットは禁止。worktree ブランチで作業すること。\"}' || true; fi"
+          }
+        ]
+      },
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -e '.tool_input.skill // \"\" | contains(\"finishing-a-development-branch\")' && echo '{\"continue\": false, \"stopReason\": \"finishing-a-development-branch スキルは無効化されています。push + gh pr create を直接実行してください。\"}' || true"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/bootstrap-gitleaks.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/bootstrap-lychee.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/bootstrap-uv.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/bootstrap-plugins.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/bootstrap-dev-hooks.sh"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/gate-test-skip.sh full"
+          },
+          {
+            "type": "command",
+            "command": "$CLAUDE_PROJECT_DIR/scripts/enforce-superpowers-mandate.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

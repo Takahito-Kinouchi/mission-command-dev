@@ -1,0 +1,202 @@
+name: ci
+
+# 単一の CI ワークフローに品質ゲートをジョブとして集約する（オーバーヘッド削減）。
+# ジョブ構成: changes → ci（汎用ゲート）/ test / e2e / docs の 4 ジョブ。
+#
+# ci ジョブ: stack-agnostic で常に実行するゲート（secret-scan / hook-guards /
+#   test-skip-guard / review-report / placeholder-guard）と、stack-pluggable な
+#   ディスパッチャ（lint / typecheck / dep-scan）を1ジョブに統合する。
+# test / e2e ジョブ: stack-pluggable ディスパッチャ（gate-test.sh / gate-e2e.sh）を呼ぶだけ。
+# docs ジョブ: markdownlint + link-check（*.md 変更時のみ）。
+#
+# stack-pluggable ディスパッチャ（gate-lint.sh / gate-typecheck.sh / gate-test.sh /
+# gate-e2e.sh / gate-dep-scan.sh）は .mc/stack.conf を読み、未設定なら self-skip（exit 0）
+# する。CI 側は「code が変わったか」で分岐する必要が無くなり、常に呼ぶだけでよい
+# （フレッシュなテンプレートリポジトリ＝ゼロコンフィグでも全ジョブ緑になる）。
+#
+# 必須チェック名は
+#   ci / test / e2e / docs
+# に固定し、MC-6（ブランチ保護）が required 指定で参照できるようにする。
+# （docs/ops/branch-protection.md の required check 一覧と一致させること）
+#
+# ゲートは fail を fail とする（continue-on-error は使わない。placeholder-guard も同様）。
+# stack 未設定・アプリコード未着手の間は各ゲート/ディスパッチャが self-skip して pass する
+# （grace no-op）。
+#
+# code-simplifier は AI サブエージェントで Actions 内に実行系が無いため CI ジョブにしない。
+# レビュー前の簡素化は SOP §1-5（PR 前の AI ステップ）で義務付けて担保する。
+# 同様にレビューエージェント（superpowers code-review）/ セキュリティレビュー（security-review）も
+# AI サブエージェントで CI に実行系が無いため CI ジョブにしない。
+# これらは SOP §1-8（プッシュ前の AI ステップ）でローカル実行を義務付け、
+# 詳細レビューレポートを PR コメントに残すことで担保する（ci ジョブの review-report ゲートが機械検査）。
+#
+# `changes` ジョブは PR の差分を code/docs に分類する。docs ジョブ（markdownlint/link-check）は
+# *.md 変更時のみ実行して無駄な走査を避ける。ci ジョブの review-report ゲートは
+# CODE_CHANGED（changes ジョブの code 判定）を入力として受け取り、docs-only PR ではスクリプト内部で
+# no-op する（ステップ自体は常時実行し、判断はスクリプトに委ねる）。push:main は最適化せず全ゲートを回す。
+# 条件で実行されなかったジョブは "skipped"（人間の手動マージ規律では skip を許容）。
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      docs: ${{ steps.classify.outputs.docs }}
+    steps:
+      - uses: actions/checkout@v7.0.0
+        with:
+          fetch-depth: 0 # base..head の差分を取るため
+      - id: classify
+        # SHA は env 経由で渡す（${{ }} を run に直書きせずインジェクションを避ける。値は SHA で安全）。
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # PR 以外（push:main 等）は最適化せず全ゲートを回す（安全側）。
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # base が取得できない場合も安全側で全実行。
+          if ! git rev-parse --verify "$BASE_SHA" >/dev/null 2>&1; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          echo "changed files:"; echo "$changed"
+          # *.md が1つでもあれば docs=true、*.md 以外が1つでもあれば code=true。
+          if printf '%s\n' "$changed" | grep -qE '\.md$'; then
+            echo "docs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "docs=false" >> "$GITHUB_OUTPUT"
+          fi
+          if printf '%s\n' "$changed" | grep -qvE '\.md$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ci:
+    name: ci
+    needs: changes
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      # --- 常時実行: secret-scan ---
+      - uses: actions/checkout@v7.0.0
+        with:
+          fetch-depth: 0 # gitleaks の全履歴走査に必要
+      - name: Install gitleaks
+        run: bash scripts/bootstrap-gitleaks.sh
+      - name: Scan for secrets
+        # bootstrap が失敗していても scan が gitleaks 不在を検知して exit 1（明示 fail）。
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/gitleaks-scan.sh full
+      # --- 常時実行: hook-guards ---
+      - name: Run commit-msg guard tests
+        run: bash scripts/test-guard-no-claude-session-url.sh
+      - name: Run review-report guard tests
+        run: bash scripts/test-gate-review-report.sh
+      - name: Run campaign-automerge branch classification tests
+        run: bash scripts/test-campaign-automerge-branch.sh
+      - name: Run campaign-automerge sync classification tests
+        run: bash scripts/test-campaign-automerge-sync.sh
+      # --- 常時実行: stack-agnostic ゲート（判断はスクリプト側の self-skip に委ねる） ---
+      - name: Block intentional test skips
+        run: bash scripts/gate-test-skip.sh full
+      - name: Check PR review-report section
+        # PR 本文の「レビューレポート」節（code-simplifier / レビューエージェント /
+        # セキュリティレビュー）を検査する。push:main では PR 本文が存在しないため、
+        # また docs-only PR / Dependabot PR ではスクリプト側が GH_EVENT_NAME / CODE_CHANGED /
+        # PR_AUTHOR を見て安全側 no-op する（Issue #290: push ブロックのローカルフックに代わる CI 検証）。
+        # ${{ }} を run: に直書きせず env 経由で渡す（changes ジョブの classify と同じ流儀）。
+        env:
+          GH_EVENT_NAME: ${{ github.event_name }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          # Dependabot の自動生成 PR はレビューレポート節を持たないため gate 側で no-op 除外する。
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: bash scripts/gate-review-report.sh
+      - name: Check placeholder tokens
+        # mc-init 未実行のプレースホルダトークンが残っていないかを検査する。
+        # フレームワーク自体のリポジトリかどうかの判定はスクリプト内部が担う。
+        continue-on-error: false
+        run: bash scripts/gate-placeholder.sh
+      # --- 常時実行: stack-pluggable ディスパッチャ（.mc/stack.conf 未設定なら self-skip） ---
+      - name: Run lint
+        run: bash scripts/gate-lint.sh
+      - name: Run typecheck
+        run: bash scripts/gate-typecheck.sh
+      - name: Run dependency scan
+        run: bash scripts/gate-dep-scan.sh
+
+  test:
+    name: test
+    needs: ci
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Run tests
+        # .mc/stack.conf 未設定なら self-skip（pass）。設定済みならディスパッチャが
+        # 対応するツールチェーンを自前でブートストラップして実行する。
+        run: bash scripts/gate-test.sh
+      - name: Upload coverage report
+        if: ${{ hashFiles('coverage/**') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: ignore
+
+  e2e:
+    name: e2e
+    needs: ci
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Run E2E
+        # .mc/stack.conf 未設定・spec 未着手なら self-skip（pass）。
+        run: bash scripts/gate-e2e.sh
+      - name: Upload Playwright report
+        if: ${{ always() && hashFiles('playwright-report/**') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report
+          if-no-files-found: ignore
+
+  docs:
+    name: docs
+    needs: changes
+    if: ${{ needs.changes.outputs.docs == 'true' }}
+    runs-on: ubuntu-latest # private では [self-hosted, linux] に切替可（docs/ops/self-hosted-runner.md）
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - name: Install lychee
+        run: bash scripts/bootstrap-lychee.sh
+      - name: Run markdownlint
+        # ルール/除外は .markdownlint-cli2.jsonc が正。手元/pre-commit と同一スクリプト。
+        # 追跡対象の *.md が 0 件なら gate 側が self-skip（pass）。
+        run: bash scripts/gate-markdownlint.sh
+      - name: Run link-check
+        # bootstrap が失敗していても gate が lychee 不在を検知して exit 1（明示 fail）。
+        # 設定は lychee.toml / .lycheeignore。
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          bash scripts/gate-link-check.sh

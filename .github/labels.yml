@@ -1,0 +1,109 @@
+# ラベル正本（docs/SOP.md §5 のステートマシン・補助ラベルに対応）。
+# このファイルが唯一の正本。.github/workflows/sync-labels.yml が main への
+# マージ時に GitHub 上のラベルへ同期する（GitHub Actions の組み込みトークンを使用）。
+# 手元で適用する場合: gh auth 済みの環境で scripts は使わず、本ファイルを参照のこと。
+
+# --- status:* （ラベルのステートマシン / SOP §5）---
+- name: "status:triage"
+  color: "fef2c0"
+  description: "起票直後・命令審査待ち（起票で自動付与。審査ルーチンが命令審査）"
+- name: "status:needs-clarification"
+  color: "fbca04"
+  description: "命令の5項目に不備 → 追加確認待ち（人間が補完）"
+- name: "status:ready"
+  color: "0e8a16"
+  description: "命令審査合格・自動ディスパッチ待ちの在庫（ディスパッチルーチンが着手）"
+- name: "status:backlog"
+  color: "ededed"
+  description: "保留（人間が自動ディスパッチ対象外へ退避。任意）"
+- name: "status:in-progress"
+  color: "1d76db"
+  description: "エージェント実行中（ディスパッチ着手で付与）"
+- name: "status:in-review"
+  color: "5319e7"
+  description: "PR 提出・品質ゲート検証中（PR 作成で付与）"
+- name: "status:awaiting-human"
+  color: "d93f0b"
+  description: "人間の追認 or 例外指示待ち（エスカレーション）"
+- name: "status:blocked"
+  color: "b60205"
+  description: "依存未完 or 停止条件"
+- name: "status:done"
+  color: "6f42c1"
+  description: "マージ完了（遷移主体は人間）"
+
+# --- priority:* （着手優先度。status とは独立。ready × priority で次手を決める）---
+- name: "priority:critical"
+  color: "b60205"
+  description: "最優先: 他Issueをブロックする・今すぐ着手すべき"
+- name: "priority:high"
+  color: "d93f0b"
+  description: "高優先: 価値が高く早めに着手したい"
+- name: "priority:normal"
+  color: "fbca04"
+  description: "通常優先: 順番が来たら着手する"
+- name: "priority:low"
+  color: "ededed"
+  description: "低優先: 後回しでも困らない"
+
+# --- area:* （領域）---
+# area:* はプロダクトの領域に合わせて置換する（/mission-command:init が誘導）
+- name: "area:example-frontend"
+  color: "006b75"
+  description: "領域例: フロントエンド（プロダクトの領域に合わせて置換）"
+- name: "area:example-backend"
+  color: "006b75"
+  description: "領域例: バックエンド（プロダクトの領域に合わせて置換）"
+
+# --- type:* （種別）---
+- name: "type:feat"
+  color: "a2eeef"
+  description: "種別: 機能追加"
+- name: "type:chore"
+  color: "a2eeef"
+  description: "種別: 雑務・整備"
+- name: "type:improvement"
+  color: "d4c5f9"
+  description: "種別: ROE/SOP の自己改善（意見具申）"
+- name: "type:epic"
+  color: "3e4b9e"
+  description: "種別: campaign 親 Issue（追跡用。実装対象ではない）"
+
+# --- control-mode:* （指揮様式）---
+- name: "control-mode:mission"
+  color: "bfd4f2"
+  description: "任務型（委譲）"
+- name: "control-mode:directive"
+  color: "bfd4f2"
+  description: "統制型（人間が手順を直接握る）"
+
+# --- 可逆性・結合度の区分（指揮様式 control-mode を判定する根拠の語彙。
+#     命令テンプレの選択項目ではない。SOP §3 前倒し追認ゲート / ROE §1 が参照。ADR 0004）---
+- name: "reversible:high"
+  color: "c2e0c6"
+  description: "可逆性: 高（任務型で委譲しうる）"
+- name: "reversible:low"
+  color: "e99695"
+  description: "可逆性: 低（前倒し追認・統制型回帰の検討）"
+- name: "coupling:loose"
+  color: "c5def5"
+  description: "結合度: 疎"
+- name: "coupling:tight"
+  color: "f9d0c4"
+  description: "結合度: 密（low×tight は統制型へ回帰）"
+
+# --- automerge:* （campaign 自動マージ制御）---
+- name: "automerge:campaign"
+  color: "0075ca"
+  description: "campaign/* 自動マージ対象（opt-in）"
+
+# --- needs:* / risk:* （自動マージ停止条件）---
+- name: "needs:human-review"
+  color: "e4e669"
+  description: "人間レビュー必須（自動マージ停止）"
+- name: "risk:db-migration"
+  color: "d93f0b"
+  description: "DB マイグレーション含む（自動マージ停止）"
+- name: "risk:release"
+  color: "d93f0b"
+  description: "リリース影響あり（自動マージ停止）"

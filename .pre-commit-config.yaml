@@ -1,0 +1,59 @@
+# pre-commit（手元ゲート）。CI と同じ scripts/gitleaks-scan.sh を呼び、
+# bootstrap で導入した system の gitleaks ＋標準ルールセットで結果を一致させる。
+# 公式の golang ビルド型フックは使わず、導入済みバイナリを流用して三者一致を担保する。
+#
+# 利用方法:
+#   bash scripts/bootstrap-gitleaks.sh   # gitleaks を導入
+#   pipx install pre-commit || pip install --user pre-commit
+#   pre-commit install                       # .git/hooks/pre-commit を配線
+#   pre-commit install --hook-type pre-push  # .git/hooks/pre-push を配線（main 直 push 禁止）
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks secret scan (staged)
+        entry: scripts/gitleaks-scan.sh staged
+        language: system
+        pass_filenames: false
+      # markdown のリンク切れ・体裁検査（CI と同一スクリプトで三者一致）。
+      # docs 変更で必須（SOP §2.2 / §2.3）。*.md 変更時のみ発火する。
+      - id: markdownlint
+        name: markdownlint (markdownlint-cli2)
+        entry: bash scripts/gate-markdownlint.sh
+        language: system
+        files: \.md$
+        pass_filenames: false
+      - id: link-check
+        name: link-check (lychee)
+        entry: bash scripts/gate-link-check.sh
+        language: system
+        files: \.md$
+        pass_filenames: false
+      # コミットメッセージから Claude-Session URL を自動除去する（SOP §1-7）。
+      - id: no-claude-session-url
+        name: strip Claude-Session URL from commit message
+        entry: scripts/guard-no-claude-session-url.sh
+        language: system
+        stages: [commit-msg]
+      # テスト無効化／意図的スキップ禁止（ROE §3）。
+      # staged diff と commit message を分けて機械的に止める。
+      - id: no-test-skip
+        name: block intentional test skips
+        entry: bash scripts/gate-test-skip.sh staged
+        language: system
+        files: \.(ts|tsx|js|jsx|mjs|cjs|mts|cts|vue|json|ya?ml|sh)$
+        pass_filenames: true
+      - id: no-ci-skip
+        name: block CI skip tokens in commit message
+        entry: bash scripts/gate-test-skip.sh commit-msg
+        language: system
+        stages: [commit-msg]
+      # main 直 push 禁止ガード（GitHub Free で native ブランチ保護が使えない代替）。
+      # docs/branch-protection.md / docs/ROE.md §5 を参照。
+      - id: guard-no-push-main
+        name: block direct push to main
+        entry: scripts/guard-no-push-main.sh
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true

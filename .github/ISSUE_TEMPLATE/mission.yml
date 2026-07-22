@@ -1,0 +1,92 @@
+name: 命令 (Mission / Auftrag)
+description: Issue を「部隊への命令」として規格化する。5項目が揃って初めて有効な命令（docs/SOP.md §4）。
+title: "[task] "
+# 起票で status:triage を自動付与（ラベルは .github/labels.yml + sync-labels で生成）。
+labels:
+  - "status:triage"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 命令様式（Auftrag）
+        この Issue は**部隊への命令**です。以下の **5項目** が揃って初めて「**有効な命令**」になります（[`docs/SOP.md` §4 命令審査ゲート](../blob/main/docs/SOP.md)）。
+        起票後に審査ルーチン（claude.ai の routine／[ADR 0005](../blob/main/docs/decisions/0005-claude-routine-auto-dispatch.md)）が命令審査（AI）を回し、5項目の充足を判定します。合格すると `status:ready`（自動ディスパッチ待ち）へ、不足があると `status:needs-clarification` で差し戻されます。
+
+        > **ROE はリポジトリ全体の単一レイヤー**（[`docs/ROE.md`](../blob/main/docs/ROE.md)）であり、イシュー単位では切りません。命令固有の制約は ④受け入れ条件（検証可能）／②最終状態 として表現してください（決定: `docs/decisions/0001-no-per-issue-roe.md`）。
+
+  - type: textarea
+    id: intent
+    attributes:
+      label: ① 意図 (Intent / What・Why)
+      description: 何を・なぜ達成するのか。部隊が自律判断する拠り所。
+      placeholder: |
+        What: …
+        Why: …
+    validations:
+      required: true
+
+  - type: textarea
+    id: end-state
+    attributes:
+      label: ② 最終状態 (End State / Definition of Done)
+      description: 完了と判断できる最終状態（成果物・到達点）を具体的に。
+      placeholder: |
+        - …
+        - …
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: ③ 受け入れ条件 (検証可能)
+      description: 検証可能なチェック項目で記述する（機械/AI が判定できる粒度で）。イシュー固有の制約があれば、ここに検証可能な形で含める。
+      placeholder: |
+        - [ ] …
+        - [ ] …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: control-mode
+    attributes:
+      label: ④ 指揮様式 (control-mode)
+      description: |
+        任務型（mission）か統制型（directive）か。**この命令にエージェントが渡されるのは、この選択結果（mission / directive）だけ。**
+        判定の根拠（起票時にどちらを選ぶか）は **可逆性 × 結合度**：不可逆・密結合（`reversible:low` × `coupling:tight` = 地雷原）は `directive`、可逆・疎結合は `mission`（[`docs/mission-command.md` §10](../blob/main/docs/mission-command.md) / [`docs/ROE.md` §1](../blob/main/docs/ROE.md)）。補助ラベル `control-mode:*` に対応。
+      options:
+        - mission
+        - directive
+    validations:
+      required: true
+
+  - type: input
+    id: depends-on
+    attributes:
+      label: ⑤-a 依存 (Depends on #)
+      description: 先行して必要な Issue を `Depends on #NN` 形式で。無ければ空欄。
+      placeholder: "Depends on #NN"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: ⑤-b 領域 (area)
+      description: 補助ラベル `area:*` に対応（docs/SOP.md §5）。
+      options:
+        - tasks
+        - meal
+        - notify
+        - infra
+    validations:
+      required: true
+
+  - type: input
+    id: phase
+    attributes:
+      label: ⑤-c Phase (Milestone)
+      description: Milestone = Phase。例 `MC` / `0`。
+      placeholder: "MC"
+    validations:
+      required: false

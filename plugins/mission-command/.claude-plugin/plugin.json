@@ -1,0 +1,8 @@
+{
+  "name": "mission-command",
+  "version": "0.1.0",
+  "description": "任務型指揮（Mission Command）による AI 駆動開発のスキルスイート：doctrine（mission-command）・ROE・SOP・サブエージェント駆動開発・オンボーディング（mc-init）・code-simplifier を収録",
+  "author": {
+    "name": "kinotilus"
+  }
+}

@@ -1,0 +1,18 @@
+# lychee が無視する URL パターン（1 行 1 正規表現）。link-check ゲート（Issue #15）。
+# 外部「許容寄り」方針の補助。恒常的に検査不能/不安定な URL のみをここに限定列挙する。
+# 内部の相対リンク・アンカー切れは決して無視しない（lychee.toml の方針に従う）。
+
+# 自リポジトリ（private）の GitHub issue/PR/actions/blob URL。
+# private リポジトリは匿名の lychee からは常に 404 に見え検証不能なため除外する
+# （トークン認証でも未作成 issue 番号は 404 になり flaky のため、自リポジトリ参照は一律除外）。
+(?i)^https://github\.com/takahito-kinouchi/family-tasks(/|$)
+
+# Vendored skill の attribution にある外部参照。
+# この workspace では外向きネットワークが不安定なため、link-check の本筋（相対リンク・アンカー切れ）を
+# 壊さない範囲で、当該 2 URL のみ個別に除外する。
+^https://github\.com/getsentry/skills(/|$)
+^https://github\.com/anthropics/claude-plugins-official/blob/main/plugins/code-simplifier/agents/code-simplifier\.md$
+
+# Cloudflare ダッシュボード（docs/secrets-required.md）。
+# 認証必須ページのため、この workspace の外向きネットワーク制限下では到達不能。
+^https://dash\.cloudflare\.com/$

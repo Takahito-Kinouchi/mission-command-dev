@@ -1,0 +1,104 @@
+name: 意見具申 (Improvement / Feedback)
+description: 既存 SOP で対処できない例外、または ROE 想定外の振る舞いを検知したとき、枠（ROE/SOP）の改善を具申する（docs/SOP.md §8）。
+title: "[improvement] "
+# 起票で status:triage（命令審査待ち）+ type:improvement を自動付与。
+labels:
+  - "status:triage"
+  - "type:improvement"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 意見具申（フィードバックループ）
+        この Issue は**枠（ROE/SOP）の不備の改善具申**です（[`docs/SOP.md` §8 自己改善の意見具申](../blob/main/docs/SOP.md)）。通常の命令と同じく**命令審査ゲート（§4）**を通します。下記の各欄は命令審査の 5 項目に対応づきます（**背景＋経緯 → 意図**、**必要な変更点（案） → 最終状態**、**変更後の振る舞いの変化 → 受け入れ条件**）。
+
+        > **起案できる範囲の非対称性**: **SOP 改善**は AI が改善 PR を起案してよい（`control-mode:mission`）。**ROE 改善**は AI は**意見具申のみ**で、`docs/ROE.md` を編集する PR の起案は**人間**が握る（`control-mode:directive`／[`docs/ROE.md` §0](../blob/main/docs/ROE.md)：AI は ROE を起案・追認できない）。
+        > **乱発しない**: 一度きりの偶発ではなく、**再発性がある／重要なギャップ**に限って具申してください。
+
+  - type: dropdown
+    id: target-doc
+    attributes:
+      label: 対象文書
+      description: 改善対象の枠。
+      options:
+        - SOP
+        - ROE
+        - 両方
+    validations:
+      required: true
+
+  - type: dropdown
+    id: gap-type
+    attributes:
+      label: ギャップ分類
+      description: どちらのトリガで発火したか（docs/SOP.md §8.1）。
+      options:
+        - SOP ギャップ（既存 SOP で対処できなかった例外）
+        - ROE ギャップ（ROE 想定外・ユーザー想定の範囲外の振る舞い）
+    validations:
+      required: true
+
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景（対象文書・該当節）
+      description: どの文書のどこ（節番号）に関する具申か。命令審査の「意図」に対応。
+      placeholder: |
+        対象: docs/SOP.md §X / docs/ROE.md §Y
+        論点: …
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 経緯（再現の手がかり）
+      description: どのタスク・Issue・PR で、どんな例外（SOP ギャップ）／想定外の振る舞い（ROE ギャップ）が起きたか。命令審査の「意図」に対応。
+      placeholder: |
+        発生箇所: #NN / PR #NN / どの作業中か
+        起きたこと: …
+        なぜ既存の枠で対処できなかったか: …
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-change
+    attributes:
+      label: 必要な変更点（案）
+      description: どこをどう変えるか。命令審査の「最終状態（Definition of Done）」に対応。
+      placeholder: |
+        - …
+        - …
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior-change
+    attributes:
+      label: 変更後の振る舞いの変化（期待効果）
+      description: その変更で AI の動きがどう変わるか。命令審査の「受け入れ条件（検証可能）」に対応。
+      placeholder: |
+        - 変更前: …
+        - 変更後: …
+    validations:
+      required: true
+
+  - type: dropdown
+    id: control-mode
+    attributes:
+      label: 指揮様式 (control-mode)
+      description: SOP 改善は mission（AI が PR 起案可）、ROE 改善は directive（意見具申のみ・起案は人間）。対象文書から決まる（可逆性 × 結合度はこの判定の根拠）。
+      options:
+        - mission
+        - directive
+    validations:
+      required: true
+
+  - type: input
+    id: related
+    attributes:
+      label: 関連 Issue / PR
+      description: 具申のきっかけになった Issue / PR を `#NN` 形式で。
+      placeholder: "#NN"
+    validations:
+      required: false

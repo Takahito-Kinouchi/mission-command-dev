@@ -1,0 +1,14 @@
+# gitleaks 設定。標準ルールセットをそのまま使い（カスタム検出ルールは追加しない）、
+# 受け入れテストのフィクスチャだけを allowlist する。
+# scripts/test-gitleaks.sh は「検出されること」を確認するため、合成（ダミー）の
+# シークレットを検出ベイトとして意図的に埋め込んでいる。これ自身が full スキャン
+# （= git 履歴走査）で必ずヒットするため、当該ファイルパスのみ除外する。
+# ※ 除外はこのテストファイル1つに限定（他ファイルの secret は通常どおり検出する）。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Synthetic secret fixtures in the gitleaks acceptance test (bait, not real secrets)."
+paths = [
+  '''scripts/test-gitleaks\.sh''',
+]

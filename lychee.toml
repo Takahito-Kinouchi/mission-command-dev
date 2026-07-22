@@ -1,0 +1,28 @@
+# lychee 設定（品質ゲート: link-check / Issue #15）。
+# 方針: 相対リンク・アンカー切れは厳格に検出する。外部 URL は「許容寄り」とし、
+# リトライ＋キャッシュ＋アンチBOT応答の受理で flaky を抑え、CI の安定を優先する。
+# （ROE: continue-on-error は使わない＝壊れた内部リンクは確実に fail させる）
+
+# --- 外部リクエストの頑健化（flaky 抑制） ---
+max_retries = 3
+retry_wait_time = 2
+timeout = 20
+
+# レスポンスのキャッシュ（CI/手元の再実行を高速化し、過渡的失敗を吸収）。
+cache = true
+max_cache_age = "1d"
+
+# アンチBOT/レート制限の応答は「リンクは存在するがブロックされた」であり、
+# リンク切れではないため成功として受理する（外部許容寄り）。
+accept = ["200..=299", "403", "429", "503"]
+
+# ループバック/プライベート宛は検査対象外（メールは lychee 既定で非対象）。
+exclude_loopback = true
+
+# CI ログを汚さない。
+no_progress = true
+
+# 例示・プレースホルダ用 URL の除外（正規表現）。詳細は .lycheeignore も参照。
+exclude = [
+  "^https?://(localhost|127\\.0\\.0\\.1|example\\.(com|org))",
+]

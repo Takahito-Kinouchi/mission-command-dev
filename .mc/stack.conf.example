@@ -1,0 +1,42 @@
+# .mc/stack.conf.example
+#
+# プラガブル品質ゲート層（scripts/gate-lint.sh, gate-typecheck.sh, gate-test.sh,
+# gate-e2e.sh, gate-dep-scan.sh）が読む設定ファイルのテンプレート。
+#
+# `.mc/stack.conf` は /mission-command:init が導入先リポジトリのスタック
+# （パッケージマネージャ・テストランナー等）に合わせてこのテンプレートから
+# 生成する。生成後の `.mc/stack.conf` はシークレットを含まない設定ファイル
+# なので **コミットする**（.gitignore しない）。CI もローカルもこのファイル
+# を経由して同じコマンドを実行することで三者一致を担保する。
+#
+# 各 *_CMD は空（未設定）のままなら対応する gate は
+# 「not configured — skipped（/mission-command:init で設定）」として
+# grace no-op で pass する。プロジェクトの実態に合わせて必要な行だけ
+# コメントアウトを外して設定すること。
+#
+# 値は `bash -c "$CMD"` でそのまま実行される。複合コマンド（&&, |, ; 等）も
+# 書ける。
+
+# --- lint（ESLint / Prettier など） ---
+# LINT_CMD="pnpm lint"
+
+# --- typecheck（tsc / vue-tsc など） ---
+# TYPECHECK_CMD="pnpm typecheck"
+
+# --- test（単体・統合テスト） ---
+# TEST_CMD="pnpm test"
+
+# --- e2e（Playwright など） ---
+# E2E_CMD="pnpm test:e2e"
+
+# --- dep-scan（依存脆弱性スキャン） ---
+# DEP_SCAN_CMD="pnpm audit --audit-level=high"
+
+# --- complexity-report（scripts/complexity-report.sh。ブロッキングではない report-only） ---
+# 未設定なら git 追跡下の *.ts/*.tsx を含む最上位ディレクトリを自動検出する。
+# 複数ディレクトリはスペース区切り。
+# COMPLEXITY_PATHS="src web/src"
+
+# 参考実装（family-tasks リポジトリのオリジナル。pnpm + TypeScript +
+# Cloudflare Workers スタック向け）:
+#   examples/stacks/pnpm-ts-cloudflare/README.md
